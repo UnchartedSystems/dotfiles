@@ -1,0 +1,33 @@
+{
+  "agentMode": "",
+  "editor": "emacs",
+  "enableTerminalSandbox": true,
+  "model": "Gemini 4 Neon (High)",
+  "notifications": true,
+  "permissions": {
+    "allow": [
+      "command(find . -maxdepth 4 -not -path '*/.*' -not -path './target*' -not -path './node_modules*')",
+      "command(find src test docs -type f)",
+      "command(git log)",
+      "command(git status)",
+      "command(curl -sL https://antigravity.google/docs/cli/reference.md)",
+      "command(curl -sL https://antigravity.google/docs/cli/modes.md)",
+      "command(curl -sL https://antigravity.google/docs/commands/browser.md)",
+      "command(curl -sL https://antigravity.google/docs/ide/separate-chrome-profile.md)",
+      "read_file(/Library/Java/JavaVirtualMachines)",
+      "read_file(/opt/local)",
+      "read_file(/Users/dan/.local)",
+      "write_file(/Users/dan/.m2)",
+	"write_file(/Users/dan/.gitlibs)",
+	"write_file(/Users/dan/.clojure_history)"
+      "mcp(clojure-mcp/list_nrepl_ports)",
+      "mcp(clojure-mcp/clojure_eval)"
+    ]
+  },
+  "showFeedbackSurvey": false,
+  "toolPermission": "proceed-in-sandbox",
+  "trustedWorkspaces": [
+    "/Users/dan/code/torosalto",
+    "/Users/dan/code/letterknot"
+  ]
+}

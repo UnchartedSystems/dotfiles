@@ -81,6 +81,8 @@ tell application "Helium"
 end tell'
 '''
 
+cmd-ctrl-alt-p = 'exec-and-forget /Applications/Zen.app/Contents/MacOS/zen --new-window about:blank'
+
 # Obsidian
 cmd-ctrl-alt-n = 'exec-and-forget /usr/local/bin/obsidian vault="Life" command id=workspace:new-window'
 

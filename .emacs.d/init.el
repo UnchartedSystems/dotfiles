@@ -50,6 +50,28 @@
 
 (use-package compat)
 
+;;;; Immediate no-littering
+(use-package no-littering
+  :ensure (:wait t)
+  :demand t
+  :config
+  (let ((lock-dir (no-littering-expand-var-file-name "locks/")))
+    (make-directory lock-dir t)
+    (setq lock-file-name-transforms `((".*" ,lock-dir t))))
+  (let ((auto-save-dir (no-littering-expand-var-file-name "auto-save/"))
+        (backup-dir (no-littering-expand-var-file-name "backup/")))
+    (make-directory auto-save-dir t)
+    (make-directory backup-dir t)
+    (setq auto-save-file-name-transforms `((".*" ,auto-save-dir t))
+          backup-directory-alist `(("." . ,backup-dir))))
+  (setq custom-file (no-littering-expand-etc-file-name "custom.el")))
+
+(defun my/load-custom-file ()
+  "Load saved customizations after Elpaca has configured packages."
+  (load custom-file 'noerror 'nomessage))
+
+(add-hook 'elpaca-after-init-hook #'my/load-custom-file 90)
+
 ;;;; Completion & Menu Packages
 
 (use-package vertico
@@ -79,11 +101,23 @@
   :init
   (save-place-mode 1))
 
+(use-package recentf
+  :ensure nil
+  :custom
+  (recentf-max-saved-items 200)
+  :config
+  (add-to-list 'recentf-exclude
+               (concat "\\`" (regexp-quote no-littering-var-directory)))
+  (add-to-list 'recentf-exclude
+               (concat "\\`" (regexp-quote no-littering-etc-directory)))
+  (recentf-mode 1))
+
 (use-package orderless
   :custom
   (completion-styles '(orderless basic))
-  ;(completion-category-defaults nil)
-  (completion-category-overrides '((file (styles basic partial-completion)))))
+  (completion-category-defaults nil)
+  (completion-category-overrides
+   '((file (styles basic partial-completion)))))
 
 (use-package marginalia
   ;; Bind `marginalia-cycle' locally in the minibuffer.  To make the binding
@@ -111,58 +145,48 @@
 ;; https://www.matem.unam.mx/~omar/apropos-emacs.html#the-case-against-whics-key-a-polemic
 ;; TODO: worth reading over! https://github.com/minad/consult
 (use-package consult
-  :hook 
-  (completion-list-mode . consult-preview-at-point-mode)
-  :init
-  (advice-add #'register-preview :override #'consult-register-window)
-  (setq register-preview-delay 0.5)
-  (setq xref-show-xrefs-function #'consult-xref
-        xref-show-definitions-function #'consult-xref)
+  :demand t
   :config
-  ;; Optionally configure preview. The default value
-  ;; is 'any, such that any key triggers the preview.
-  ;; (setq consult-preview-key 'any)
-  ;; (setq consult-preview-key "M-.")
-  ;; (setq consult-preview-key '("s-<down>" "s-<up>"))
-  ;; For some commands and buffer sources it is useful to configure the
-  ;; :preview-key on a per-command basis using the `consult-customize' macro.
+  (advice-add #'register-preview :override #'consult-register-window)
+  (setq register-preview-delay 0.5
+        xref-show-xrefs-function #'consult-xref
+        xref-show-definitions-function #'consult-xref
+        consult-narrow-key "<")
   (consult-customize
    consult-theme :preview-key '(:debounce 0.2 any)
    consult-ripgrep consult-git-grep consult-grep consult-man
    consult-bookmark consult-recent-file consult-xref
    consult-source-bookmark consult-source-file-register
    consult-source-recent-file consult-source-project-recent-file
-   ;; :preview-key "M-."
-   :preview-key '(:debounce 0.4 any))
-  ;; Optionally configure the narrowing key.
-  ;; Both < and C-+ work reasonably well.
-  (setq consult-narrow-key "<"))
+   :preview-key '(:debounce 0.4 any)))
 
 (use-package embark-consult
-  :hook
-  (embark-collect-mode . consult-preview-at-point))
+  :after (embark consult))
 
 ;; TODO: set up Corfu later
 ;; https://github.com/meatcar/emacs.d
 ;; https://github.com/minad/corfu
 (use-package corfu
   :bind
-  ("A-SPC" . completion-at-point)
-  (:map corfu-map ("SPC" . corfu-insert-separator))
+  (("A-SPC" . completion-at-point)
+   ("C-c SPC" . completion-at-point)
+   :map corfu-map
+   ([remap ignore] . corfu-quit)
+   ("SPC" . corfu-insert-separator))
   :init
-  (global-corfu-mode))
+  (global-corfu-mode 1))
 
 ;; https://kristofferbalintona.me/posts/202203130102/
 ;; https://www.youtube.com/watch?v=Vx0bSKF4y78&t=768s
 (use-package cape
-  :after corfu
+  :demand t
+  :bind ("C-c c" . cape-prefix-map)
   :init
-  (add-hook 'completion-at-point-functions #'cape-file)
-  (add-hook 'completion-at-point-functions #'cape-dabbrev)
-  (add-hook 'completion-at-point-functions #'cape-keyword)
-  :config
-  (advice-add 'dabbrev-capf :around #'cape-wrap-silent)
-  (advice-add 'dabbrev-capf :around #'cape-wrap-purify))
+  (dolist (capf '(cape-file cape-keyword cape-dabbrev))
+    (remove-hook 'completion-at-point-functions capf))
+  (add-hook 'completion-at-point-functions #'cape-file 90)
+  (add-hook 'completion-at-point-functions #'cape-keyword 91)
+  (add-hook 'completion-at-point-functions #'cape-dabbrev 92))
 
 ;; TODO integrate Emacs into Window Buffer
 
@@ -175,10 +199,12 @@
 ;; https://github.com/bhauman/clojure-mcp
 
 (use-package agent-shell
+  :commands agent-shell
   :config
   (setq agent-shell-openai-authentication
-	(agent-shell-openai-make-authentication :login t))
-  (setq agent-shell-preferred-agent-config (agent-shell-openai-make-codex-config)))
+        (agent-shell-openai-make-authentication :login t)
+        agent-shell-preferred-agent-config
+        (agent-shell-openai-make-codex-config)))
 
 (use-package rainbow-delimiters
   :hook ((prog-mode . rainbow-delimiters-mode)))
@@ -190,19 +216,19 @@
 ;; This package is built-in, so there's no need to fetch it separately.
 ;; The following line enables Eldoc globally for all buffers.
 (use-package eldoc
-  :ensure nil                                ;; This is built-in, no need to fetch it.
-  :config
-  (setq eldoc-idle-delay 0.3)                  ;; Automatically fetch doc help
-  (setq eldoc-echo-area-use-multiline-p nil) ;; We use the "K" floating help instead
-                                             ;; set to t if you want docs on the echo area
-  (setq eldoc-echo-area-display-truncation-message nil)
+  :ensure nil
+  :custom
+  (eldoc-idle-delay 0.3)
+  ;; Show at most one echo-area line; s-h opens full documentation.
+  (eldoc-echo-area-use-multiline-p nil)
+  (eldoc-echo-area-display-truncation-message nil)
   :init
-  (global-eldoc-mode))
+  (global-eldoc-mode 1))
 
 ;; TODO: consider using eldoc-box later
-;(use-package eldoc-box
-;  :bind
-;  ("s-h" . eldoc-box-help-at-point))
+(use-package eldoc-box
+  :commands eldoc-box-help-at-point
+  :bind ("s-h" . eldoc-box-help-at-point))
 
 ;; LSP
 (use-package eglot
@@ -213,7 +239,42 @@
   :ensure nil)
 
 ;; Terminal
-(use-package vterm)
+
+(use-package exec-path-from-shell
+  :if (eq system-type 'darwin)
+  :ensure (:wait t)
+  :demand t
+  :custom
+  (exec-path-from-shell-shell-name "/opt/local/bin/fish")
+  (exec-path-from-shell-arguments '("-l"))
+  (exec-path-from-shell-variables '("PATH"))
+  :config
+  (exec-path-from-shell-initialize))
+
+(use-package ghostel
+  :commands ghostel
+
+  :custom
+  (ghostel-shell '("/opt/local/bin/fish" "--login" "--interactive"))
+  (ghostel-initial-input-mode 'semi-char)
+  (ghostel-shell-integration t)
+  (ghostel-detect-password-prompts nil)
+  (ghostel-enable-osc52 t)
+
+  :bind
+  (("C-x m" . ghostel)
+   :map ghostel-semi-char-mode-map
+   ("s-v" . ghostel-yank)
+   :map ghostel-char-mode-map
+   ("s-v" . ghostel-yank)))
+
+(use-package ghostel-project
+  :bind (:map project-prefix-map
+         ("m" . ghostel-project)
+         ("M" . ghostel-project-list-buffers))
+  :config
+  (add-to-list 'project-switch-commands '(ghostel-project "Ghostel") t)
+  (add-to-list 'project-switch-commands '(ghostel-project-list-buffers "Ghostel buffers") t))
 
 ;; Clojure
 
@@ -229,9 +290,9 @@
   (cider-overlays-use-font-lock t))
 
 
-(use-package clj-refactor :defer t
-  :after cider
-  :hook (clojure-mode . clj-refactor-mode))
+;; (use-package clj-refactor :defer t
+;;   :after cider
+;;   :hook (clojure-mode . clj-refactor-mode))
 
 ;;(use-package add-node-modules-path)
 
@@ -241,9 +302,8 @@
 (use-package magit
   :commands (magit-status magit-dispatch))
 
-(use-package transient)
-
-(use-package with-editor)
+(use-package transient :defer t)
+(use-package with-editor :defer t)
 
 (use-package vc-jj
   :after project)
@@ -251,13 +311,15 @@
 ;; https://blog.alarsyo.net/posts/2025/02/on-jujutsu-and-magit/#know-more-about-jj
 (use-package majutsu
   :ensure (:host github :repo "0WD0/majutsu")
-  :after (magit transient with-editor)
-  :commands (majutsu majutsu-log)
-  :config
-  ;; Keep Majutsu buffers readable with your Meow setup.
-  ;; Majutsu already supplies its own modal-style keys inside its buffers:
-  ;; n/p navigate, RET visits, ? opens the dispatcher.
-  )
+  :commands (majutsu majutsu-log majutsu-dispatch))
+
+;; Janet
+(use-package janet-mode
+  :mode "\\.janet\\'")
+
+;; GLSL
+(use-package glsl-mode
+  :mode ("\\.glsl\\'" "\\.vert\\'" "\\.frag\\'"))
 
 ;; Markdown
 (use-package markdown-mode
@@ -291,12 +353,16 @@
   (avy-timeout-seconds 0.8))
 
 ;; Helpful
-(use-package helpful)
+(use-package helpful
+  :commands (helpful-at-point helpful-callable helpful-variable
+                             helpful-key helpful-command))
 
-;; TODO: Wgrep
 ;; Can allow editing grep results in collected buffer
-(use-package wgrep
-  :defer t)
+(use-package grep
+  :ensure nil
+  :defer t
+  :bind (:map grep-mode-map
+              ("e" . grep-change-to-grep-edit-mode)))
 
 ;;;; Keybinds
 
@@ -329,26 +395,76 @@
 
 ;; Great Smartparens guide: 
 ;; https://ebzzry.com/en/emacs-pairs/
-(defun my/sp-wrap-double-quote ()
-  (interactive)
-  (sp-wrap-with-pair "\""))
-
 (use-package smartparens
-  :hook 
+  :preface
+  (defun my/sp-wrap-double-quote ()
+    "Wrap using Smartparens double quotes."
+    (interactive)
+    (require 'smartparens-config)
+    (sp-wrap-with-pair "\""))
+
+  (defvar my/sp-wrap-menu-items
+    '((?s "square" sp-wrap-square)
+      (?c "curly" sp-wrap-curly)
+      (?r "round" sp-wrap-round)
+      (?g "string" my/sp-wrap-double-quote))
+    "Single-key Smartparens wrapping menu entries.")
+
+  (defun my/sp-wrap-menu--render ()
+    "Render the wrapping choices for the selected window."
+    (let* ((cell-width 25)
+           (columns (max 1 (min 5 (/ (window-body-width) cell-width)))))
+      (string-trim-right
+       (mapconcat
+        #'identity
+        (cl-loop
+         for (key label _) in my/sp-wrap-menu-items
+         for index from 0
+         collect
+         (concat
+          (propertize (format "%-8s" (char-to-string key))
+                      'face 'font-lock-constant-face)
+          (propertize " → " 'face 'font-lock-comment-face)
+          (propertize (format "%-13s" label)
+                      'face 'font-lock-function-name-face)
+          (if (= (1- columns) (mod index columns)) "\n" " ")))
+        ""))))
+
+  (defun my/sp-wrap-menu--read ()
+    "Read one wrapping key.  C-g cancels."
+    (read-char-choice
+     (concat (my/sp-wrap-menu--render) "\nWrap with: ")
+     (mapcar #'car my/sp-wrap-menu-items)))
+
+  (defun my/sp-wrap-menu (&optional arg)
+    "Wrap the active region or sexp, passing prefix ARG to Smartparens."
+    (interactive "P")
+    (require 'smartparens-config)
+    (let* ((key (my/sp-wrap-menu--read))
+           (command (nth 2 (assq key my/sp-wrap-menu-items))))
+      (unless (commandp command)
+        (user-error "No Smartparens wrapper for %c" key))
+      (let ((current-prefix-arg arg))
+        (call-interactively command))))
+  :hook
   ((prog-mode . smartparens-mode)
-   (text-mode . smartparens-mode)
-   (markdown-mode . smartparens-mode))
-  ;;(prog-mode text-mode markdown-mode) ;; add `smartparens-mode` to these hooks
+   (text-mode . smartparens-mode))
   :bind
-  (;; Traversal
-   ("A-p" . sp-forward-sexp)
-   ("A-;" . sp-backward-sexp)
-   ("A-o" . sp-down-sexp)
-   ("A-l" . sp-backward-down-sexp)
-   ("A-i" . sp-up-sexp)
-   ("A-k" . sp-backward-up-sexp)
-   ;; Manipulation
-   ;; Consider Wrapping Fn: https://ebzzry.com/en/emacs-pairs/
+  (("C-c w" . my/sp-wrap-menu)
+   ;; Traversal
+   ("A-l" . sp-forward-sexp)
+   ("A-k" . sp-backward-sexp)
+   ("A-j" . sp-beginning-of-sexp)
+   ("A-;" . sp-end-of-sexp)
+   ("A-u" . sp-backward-down-sexp)
+   ("A-i" . sp-down-sexp)
+   ("A-o" . sp-backward-up-sexp)
+   ("A-p" . sp-up-sexp)
+   ("A-n" . sp-previous-sexp)
+   ("A-m" . sp-next-sexp)
+   ;("A-" . sp-up-sexp)
+   ;("A-" . sp-backward-up-sexp)
+   ;; Mutation
    ("A-r" . sp-splice-sexp)
    ("A-e" . sp-unwrap-sexp)
    ("A-w" . sp-rewrap-sexp)
@@ -357,56 +473,10 @@
    ("A-s" . sp-forward-barf-sexp)
    ("A-a" . sp-backward-barf-sexp))
   :config
-  ;; load default config
-  (require 'smartparens-config)
+  (require 'smartparens-config))
 
-  ;; Wrapping Menu
-  (defvar my/sp-wrap-menu-items
-    '((?s "square" sp-wrap-square)
-      (?c "curly"  sp-wrap-curly)
-      (?r "round"  sp-wrap-round)
-      (?g "string"  my/sp-wrap-double-quote))
-    "Single-key Smartparens wrapping menu entries.")
 
-  (defun my/sp-wrap-menu--render ()
-    "Render a Meow-like key table for `my/sp-wrap-menu'."
-    (let* ((cell-width 25)
-           (columns (max 1 (min 5 (/ (frame-width) cell-width)))))
-      (string-trim-right
-       (mapconcat
-	#'identity
-	(cl-loop
-	 for (key label _) in my/sp-wrap-menu-items
-	 for index from 0
-	 collect
-	 (concat
-          (propertize
-           (format "%-8s" (char-to-string key))
-           'face 'font-lock-constant-face)
-          (propertize " → " 'face 'font-lock-comment-face)
-          (propertize
-           (format "%-13s" label)
-           'face 'font-lock-function-name-face)
-          (if (= (1- columns) (mod index columns)) "\n" " ")))
-	""))))
 
-  (defun my/sp-wrap-menu--read ()
-    "Read one wrapping key from `my/sp-wrap-menu-items'."
-    (read-char-choice
-     (concat (my/sp-wrap-menu--render) "\nWrap with: ")
-     (mapcar #'car my/sp-wrap-menu-items)))
-
-  (defun my/sp-wrap-menu (&optional arg)
-    "Meow-like popup menu for Smartparens wrapping.
-     With an active region, wrap the region.  Otherwise, defer to the
-     selected Smartparens wrapping command."
-    (interactive "P")
-    (let* ((key (my/sp-wrap-menu--read))
-           (command (nth 2 (assq key my/sp-wrap-menu-items))))
-      (unless (commandp command)
-	(user-error "No Smartparens wrapper for %c" key))
-      (let ((current-prefix-arg arg))
-	(call-interactively command)))))
 
 ;; Unused Binds
 ; ("A-l" . sp-beginning-of-sexp)
@@ -430,13 +500,12 @@
       (error "No leader prefix named %S" title)))
 
 (defun my/leader-prefix-define (title bindings)
-  "Define a private Meow leader prefix named TITLE with BINDINGS. Each element of BINDINGS is either:
-  (KEY COMMAND)
-  or:
-  (KEY :prefix TITLE)"
+  "Define or replace TITLE with BINDINGS, preserving its symbol identity.
+Each binding is (KEY COMMAND) or (KEY :prefix TITLE)."
   (unless (stringp title)
     (error "Leader prefix title must be a string: %S" title))
-  (let ((symbol (make-symbol title))
+  (let ((symbol (or (gethash title my/leader-prefixes)
+                    (make-symbol title)))
         (map (make-sparse-keymap)))
     (dolist (binding bindings)
       (pcase binding
@@ -446,8 +515,7 @@
          (keymap-set map key (my/leader-prefix prefix-title)))
         (`(,key ,command)
          (keymap-set map key command))
-        (_
-         (error "Invalid leader binding: %S" binding))))
+        (_ (error "Invalid leader binding: %S" binding))))
     (fset symbol map)
     (puthash title symbol my/leader-prefixes)
     symbol))
@@ -456,6 +524,13 @@
   "Define a private Meow leader prefix named TITLE."
   (declare (indent 1))
   `(my/leader-prefix-define ,title ',bindings))
+
+;; Cider Helper Function
+(defun my/cider-clear-repl ()
+  "Clear the associated REPL, including when invoked from Clojure source."
+  (interactive)
+  (require 'cider)
+  (cider-find-and-clear-repl-output t))
 
 ;; https://github.com/meow-edit/meow/blob/master/COMMANDS.org
 (use-package meow
@@ -468,6 +543,8 @@
       ("i" indent-region))
 
     (my/defleader-prefix "eglot"
+      ("s" eglot)
+      ("q" eglot-shutdown)
       ("a" eglot-code-actions)
       ("r" eglot-rename)
       ("f" eglot-format-buffer))
@@ -480,7 +557,7 @@
       ("C" cider-connect-cljs)
       ("q" cider-quit)
       ("r" cider-restart)
-      ("s" cider-sesman-browser)
+      ("s" sesman-browser)
 
       ;; eval/load
       ("e" cider-eval-defun-at-point)
@@ -494,7 +571,7 @@
       ;; repl
       ("z" cider-switch-to-repl-buffer)
       ("Z" cider-switch-to-last-clojure-buffer)
-      ("x" cider-repl-clear-buffer)
+      ("x" my/cider-clear-repl)
       ("n" cider-repl-set-ns)
 
       ;; navigation/docs
@@ -512,16 +589,18 @@
       ("g" cider-debug-defun-at-point)
 
       ;; refresh/refactor
+      ;; cljr-refactor currently isn't declared & installed
+      ;; ("m" cljr-rename-symbol)
+      ;; ("A" cljr-add-require-to-ns)
+      ;; ("N" cljr-clean-ns)
       ("u" cider-ns-refresh)
       ("f" cider-format-buffer)
-      ("m" cljr-rename-symbol)
-      ("A" cljr-add-require-to-ns)
-      ("N" cljr-clean-ns))
+      )
 
     (my/defleader-prefix "dev"
       ("i" consult-imenu)
       ("o" consult-outline)
-      ("j" majutsu)
+      ("j" majutsu-diff-dwim)
       ("J" majutsu-log)
       ("e" :prefix "eglot")
       ("c" :prefix "cider"))
@@ -558,13 +637,15 @@
       ("f" consult-buffer-other-frame))
 
     (my/defleader-prefix "tools"
-      ("t" vterm)
-      )
+      ("t" ghostel)
+      ("p" ghostel-project-new)
+      ("a" ghostel-project))
 
     (my/defleader-prefix "project"
       ("p" project-switch-project)
       ("f" project-find-file)
       ("d" project-dired)
+      ("t" ghostel-project-new)
       ("b" consult-project-buffer))
     
     (my/defleader-prefix "search"
@@ -609,9 +690,9 @@
      '("0" . meow-digit-argument)
      '("/" . meow-keypad-describe-key))
     (meow-motion-overwrite-define-key
+     '("<escape>" . ignore)
      '("j" . meow-next)
-     '("k" . meow-prev)
-     '("<escape>" . ignore))
+     '("k" . meow-prev))
     (meow-normal-define-key
      '("0" . meow-expand-0)
      '("9" . meow-expand-9)
@@ -683,6 +764,9 @@
      '("'" . repeat)
      '("<escape>" . ignore)))
   (meow-setup)
+  (add-hook 'ghostel-mode-hook
+          (lambda ()
+            (meow-mode -1)))
   (meow-global-mode 1)
   :custom 
   (meow-use-clipboard t))
@@ -708,16 +792,17 @@
   (display-line-numbers-width 3))
 
 (use-package spacious-padding
+  :custom
+  (spacious-padding-widths
+   '(:internal-border-width 0
+     :header-line-width 0
+     :mode-line-width 6
+     :tab-width 0
+     :right-divider-width 5
+     :scroll-bar-width 0
+     :fringe-width 8))
+  (spacious-padding-subtle-frame-lines nil)
   :config
-  (setq spacious-padding-widths
-	'( :internal-border-width 0
-           :header-line-width 0
-           :mode-line-width 6
-           :tab-width 0
-           :right-divider-width 5
-           :scroll-bar-width 0
-           :fringe-width 0))
-  (setq spacious-padding-subtle-frame-lines nil)
   (spacious-padding-mode 1))
 
 (use-package ultra-scroll
@@ -765,18 +850,17 @@
 (use-package nerd-icons)
 
 (use-package nerd-icons-completion
-  :after marginalia
+  :after (marginalia nerd-icons)
+  :demand t
   :config
-  (add-hook 'marginalia-mode-hook #'nerd-icons-completion-marginalia-setup))
+  (add-hook 'marginalia-mode-hook
+            #'nerd-icons-completion-marginalia-setup)
+  (nerd-icons-completion-marginalia-setup))
 
 (use-package nerd-icons-corfu
   :after corfu
   :config
   (add-to-list 'corfu-margin-formatters #'nerd-icons-corfu-formatter))
-
-(use-package nerd-icons-dired
-  :hook
-  (dired-mode . nerd-icons-dired-mode))
 
 ;;;; Fonts
 
@@ -797,22 +881,15 @@
 
 ;;;; File Management
 
-(use-package no-littering
-  :config
-  (setq auto-save-file-name-transforms
-	`((".*" ,(no-littering-expand-var-file-name "auto-save/") t)))
-  (setq backup-directory-alist
-        `(("." . ,(no-littering-expand-var-file-name "backup/"))))
-  (setq custom-file (no-littering-expand-etc-file-name "custom.el"))
-  (when (file-exists-p custom-file)
-    (load custom-file)))
-
 (use-package files
   :ensure nil
   :custom
-  (create-lockfiles nil)
   (backup-by-copying t)
+  (version-control t)
+  (kept-new-versions 6)
+  (kept-old-versions 2)
   (delete-old-versions t)
+  (vc-make-backup-files t)
   (delete-by-moving-to-trash t))
 
 (use-package consult-dir
@@ -857,10 +934,15 @@
   (dired-kill-when-opening-new-dired-buffer t)
   (dired-vc-rename-file t))
 
+;; No separate nerd-icons-dired declaration: Dirvish renders the icons.
 (use-package dirvish
-  :after dired
+  :after (dired nerd-icons)
+  :demand t
+  :custom
+  (dirvish-attributes
+   '(vc-state subtree-state nerd-icons collapse file-time file-size))
   :config
-  (dirvish-override-dired-mode))
+  (dirvish-override-dired-mode 1))
 
 ;;;; Emacs Core Packages
 
@@ -874,6 +956,9 @@
   :custom
   (ediff-window-setup-function 'ediff-setup-windows-plain))  ; Ediff uses the existing frame
 
+(use-package difftastic
+  :defer t)
+
 (use-package prog-mode
   :ensure nil
   :hook
@@ -886,30 +971,26 @@
 
 (use-package minibuffer
   :ensure nil
+  :hook (minibuffer-setup . cursor-intangible-mode)
   :custom
   (enable-recursive-minibuffers t)
-  ;; Disables caps sensitivity across searches
+  ;; These govern completion, not all forms of searching.
   (completion-ignore-case t)
   (read-file-name-completion-ignore-case t)
   (read-buffer-completion-ignore-case t)
-  ;; Hide commands in M-x which do not work in the current mode. Vertico
-  ;; commands are hidden in normal buffers. This is useful beyond Vertico.
   (read-extended-command-predicate #'command-completion-default-include-p)
-  ;; Do not allow the cursor in the minibuffer prompt
   (minibuffer-prompt-properties
    '(read-only t cursor-intangible t face minibuffer-prompt)))
 
 (use-package emacs
   :ensure nil
   :init
-  (setq inhibit-compacting-font-caches t)
   (setq use-short-answers t)
   (setq inhibit-startup-message t)
   :config
   (windmove-default-keybindings 'super)
-  (context-menu-mode t)
-  (when (display-graphic-p)
-    (context-menu-mode))
+  (context-menu-mode 1)
+  (tooltip-mode -1)
   :custom
   ;; Fix archaic defaults
   (sentence-end-double-space nil)

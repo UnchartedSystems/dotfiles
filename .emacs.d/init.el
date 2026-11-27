@@ -196,7 +196,7 @@
 (defun my/xref-edit-restore-meow-motion (&rest _)
   "Restore Meow `motion' state after exiting `xref-edit-mode'."
   (when (bound-and-true-p meow-mode)
-    (meow-motion-mode 1)))
+    (meow--switch-state 'motion)))
 
 (use-package xref
   :ensure nil
@@ -540,7 +540,8 @@ With prefix argument FORCE, bypass the guard without adding a parser."
       (progn
         (setq my/symex--prior-meow-state
               (if (bound-and-true-p meow-motion-mode) 'motion 'normal))
-        (meow-mode -1))
+        (meow-mode -1)
+        (meow-update-display))
     (setq my/symex--prior-meow-state nil)))
 
 (defun my/symex-on-exit ()
@@ -548,16 +549,124 @@ With prefix argument FORCE, bypass the guard without adding a parser."
   (when-let* ((prior my/symex--prior-meow-state))
     (setq my/symex--prior-meow-state nil)
     (meow-mode 1)
-    (cond ((memq this-command my/symex-insert-commands)
-           (meow-insert-mode 1))
-          ((eq prior 'motion)
-           (meow-motion-mode 1))
-          (t
-           (meow-normal-mode 1)))))
+    ;; Use `meow--switch-state' rather than calling `meow-*-mode' directly:
+    ;; `(meow-mode 1)' already enables the buffer's default state, and
+    ;; re-invoking an active Meow state mode causes it to disable itself.
+    (meow--switch-state
+     (cond ((memq this-command my/symex-insert-commands) 'insert)
+           ((eq prior 'motion) 'motion)
+           (t 'normal)))))
 
 (with-eval-after-load 'symex
   (add-hook 'symex-editing-mode-post-entry-hook #'my/symex-on-enter)
   (add-hook 'symex-editing-mode-post-exit-hook #'my/symex-on-exit))
+
+;;;; Symex Help (Meow-style echo-area popup)
+
+(defun my/symex-help--sections ()
+  "Return grouped Symex keybinding sections for the current `symex-orientation'."
+  (let ((inverted (eq (bound-and-true-p symex-orientation) 'inverted)))
+    `(("Move / Tree"
+       ("h / l"   . "prev / next")
+       ("j / k"   . ,(if inverted "in / out" "out / in"))
+       ("f / b"   . "traverse fwd/back")
+       ("F / B"   . "skip fwd / back")
+       ("{ / }"   . "leap back / fwd")
+       ("0 / $"   . "first / last")
+       ("C-j/C-k" . ,(if inverted "climb / descend" "descend / climb"))
+       ("M-j/M-k" . ,(if inverted "deepest / root" "root / deepest")))
+      ("Insert (exits -> Insert)"
+       ("i / I"   . "insert in / before")
+       ("a / A"   . "append in / after")
+       ("o / O"   . "open below / above")
+       ("c / C"   . "change / rest")
+       ("s"       . "replace")
+       ("w / W"   . "wrap+ins / wrap+app")
+       ("RET"     . "enter Insert")
+       ("ESC"     . "exit to Meow"))
+      ("Structure"
+       ("x / X/D" . "del / back / rest")
+       ("y / Y"   . "yank / rest")
+       ("p / P"   . "paste after / bef")
+       ("H / L"   . "shift back / fwd")
+       ("C-(/C-)" . "capture back / fwd")
+       ("C-{/C-}" . "emit back / fwd")
+       ("K / -"   . "raise / splice")
+       ("| / &"   . "split / join")
+       ("z / Z"   . "swallow / tail")
+       ("( / ["   . "create () / []")
+       (") / ]"   . "wrap () / []")
+       ("S"       . "change delimiter"))
+      ("Format / Eval / Misc"
+       ("= / TAB" . "tidy (C-= rest)")
+       ("> / C->" . "ins / app newline")
+       ("J / <"   . "join lines / back")
+       ("M-</M->" . "collapse / unfurl")
+       ("; / M-;" . "comment / rest")
+       ("` / C-`" . "quote / unquote")
+       ("e / E/d" . "eval / rest / def")
+       ("C-; / T" . "eval+print / thunk")
+       ("r / R"   . "repl / run")
+       ("C-?"     . "doc at point")
+       (". / C-." . "repeat / pop")
+       ("?"       . "dismiss")))))
+
+(defun my/symex-help--format-group (cols)
+  "Format COLS (a list of sections) side-by-side in Meow's popup style."
+  (let* ((key-w 7)
+         (col-w 29)
+         (arrow (propertize " → " 'face 'font-lock-comment-face))
+         (max-rows (apply #'max (mapcar (lambda (c) (length (cdr c))) cols)))
+         (fmt-cell
+          (lambda (entry)
+            (if entry
+                (let* ((k (propertize (format (format "%%%ds" key-w) (car entry))
+                                      'face 'font-lock-constant-face))
+                       (d (propertize (cdr entry)
+                                      'face 'font-lock-function-name-face)))
+                  (truncate-string-to-width (concat k arrow d) col-w 0 ?\s))
+              (make-string col-w ?\s)))))
+    (concat
+     (mapconcat
+      (lambda (c)
+        (propertize (truncate-string-to-width (car c) col-w 0 ?\s)
+                    'face '(bold font-lock-keyword-face)))
+      cols "  ")
+     "\n"
+     (mapconcat
+      (lambda (row)
+        (mapconcat (lambda (c) (funcall fmt-cell (nth row (cdr c))))
+                   cols "  "))
+      (number-sequence 0 (1- max-rows))
+      "\n"))))
+
+(defun my/symex-help--format ()
+  "Build the Meow-style Symex echo-area table sized to `frame-width'."
+  (let* ((sections (my/symex-help--sections))
+         (groups (if (>= (frame-width) 122)
+                     (list sections)
+                   (list (list (nth 0 sections) (nth 1 sections))
+                         (nthcdr 2 sections)))))
+    (concat (mapconcat #'my/symex-help--format-group groups "\n\n")
+            "\n"
+            (propertize "Symex (? or C-g to dismiss): " 'face 'minibuffer-prompt))))
+
+(defun my/symex-help ()
+  "Show a Meow-style echo-area menu of Symex keys; press any key to run it."
+  (interactive)
+  (let* ((message-log-max nil)
+         (max-mini-window-height 1.0)
+         (resize-mini-windows t)
+         (echo-keystrokes 0)
+         (saved-prefix current-prefix-arg)
+         (keys (read-key-sequence-vector (my/symex-help--format))))
+    (unless (member keys '([??] [?\C-g]))
+      (setq prefix-arg saved-prefix
+            unread-command-events
+            (append (listify-key-sequence keys) unread-command-events)))))
+
+(with-eval-after-load 'symex
+  (keymap-set symex-editing-mode-map "?" #'my/symex-help))
 
 ;; Wrapping (built-in `insert-pair' / `delete-pair')
 

@@ -46,6 +46,8 @@
 (elpaca elpaca-use-package
   (elpaca-use-package-mode))
 
+(elpaca-wait)
+
 (setq use-package-always-ensure t)
 
 ;;;; Immediate no-littering
@@ -53,61 +55,40 @@
   :ensure (:wait t)
   :demand t
   :config
+  (no-littering-theme-backups)
   (let ((lock-dir (no-littering-expand-var-file-name "locks/")))
     (make-directory lock-dir t)
     (setq lock-file-name-transforms `((".*" ,lock-dir t))))
-  (let ((auto-save-dir (no-littering-expand-var-file-name "auto-save/"))
-        (backup-dir (no-littering-expand-var-file-name "backup/")))
-    (make-directory auto-save-dir t)
-    (make-directory backup-dir t)
-    (setq auto-save-file-name-transforms `((".*" ,auto-save-dir t))
-          backup-directory-alist `(("." . ,backup-dir))))
-  (setq custom-file (no-littering-expand-etc-file-name "custom.el")))
+  ;; Keep TRAMP files out of local lock and backup directories.
+  (setq remote-file-name-inhibit-locks t)
+  (with-eval-after-load 'tramp
+    (add-to-list 'backup-directory-alist (cons tramp-file-name-regexp nil)))
+  (setq custom-file (no-littering-expand-etc-file-name "custom.el"))
+  (load custom-file 'noerror 'nomessage))
 
-;; http://xahlee.info/emacs/emacs/emacs_keybinding_list.html
-(defun remove-alt-default-bindings ()
-  (let ((alt-keys
-         '("A-SPC" "A-!" "A-$" "A-+" "A--" "A-<" "A->" "A-?" "A-C" "A-E"
-           "A-L" "A-P" "A-R" "A-S" "A-T" "A-Y" "A-[" "A-]" "A-c" "A-m"
-           "A-o" "A-u" "A-x" "A-{" "A-|" "A-}")))
-    (dolist (key-str alt-keys)
-      (let ((key (condition-case nil (kbd key-str) (error nil))))
-        (when key
-          (when (commandp (lookup-key (current-global-map) key))
-            (global-unset-key key))
-          (when (boundp 'key-translation-map)
-            (define-key key-translation-map key nil))
-          (when (boundp 'function-key-map)
-            (define-key function-key-map key nil))
-          (when (boundp 'local-function-key-map)
-            (define-key local-function-key-map key nil))
-          (when (boundp 'input-decode-map)
-            (define-key input-decode-map key nil)))))
-    (message "Remove Default Alt Bindings: %d" (length alt-keys))))
+(defvar my/fish-shell "/opt/local/bin/fish"
+  "Fish executable used for macOS environment import and Ghostel.")
 
 ;; macOS input
 (when (eq system-type 'darwin)
   (setq ns-right-option-modifier 'super
-        ns-right-control-modifier 'alt)
-  (remove-alt-default-bindings))
+        ns-right-control-modifier 'alt))
 
 (use-package exec-path-from-shell
   :if (eq system-type 'darwin)
   :ensure (:wait t)
   :demand t
   :custom
-  (exec-path-from-shell-shell-name "/opt/local/bin/fish")
+  (exec-path-from-shell-shell-name my/fish-shell)
   (exec-path-from-shell-arguments '("-l"))
-  ;; Add API keys (e.g. "OPENAI_API_KEY") here if you don't use auth-source.
-  (exec-path-from-shell-variables '("PATH" "SSH_AUTH_SOCK"))
+  (exec-path-from-shell-variables
+   '("PATH" "MANPATH" "LANG" "LC_ALL"
+     "SSH_AUTH_SOCK" "JAVA_HOME" "JJ_CONFIG"
+     ;; Uncomment as needed for `gptel' / `agent-shell':
+     ;; "OPENAI_API_KEY" "ANTHROPIC_API_KEY"
+     ))
   :config
   (exec-path-from-shell-initialize))
-
-(defun my/load-custom-file ()
-  "Load saved customizations after Elpaca has configured packages."
-  (load custom-file 'noerror 'nomessage))
-
-(add-hook 'elpaca-after-init-hook #'my/load-custom-file 90)
 
 ;;;; Completion & Menu Packages
 
@@ -139,24 +120,27 @@
   :custom
   (corfu-cycle t)
   (corfu-popupinfo-delay '(0.5 . 0.2))
-  ;; Uncomment for automatic completion popups:
-  ;; (corfu-auto t)
-  ;; (corfu-auto-delay 0.2)
-  ;; (corfu-auto-prefix 2)
   :bind
   (("A-SPC" . completion-at-point)
    ("C-c SPC" . completion-at-point)
    :map corfu-map
-   ([remap ignore] . corfu-quit)
-   ("SPC" . corfu-insert-separator)
-   ("M-d" . corfu-popupinfo-toggle)
-   ("M-p" . corfu-popupinfo-scroll-down)
-   ("M-n" . corfu-popupinfo-scroll-up))
+   ("SPC" . corfu-insert-separator))
+  :hook
+  (meow-insert-exit . corfu-quit)
   :init
   (setq tab-always-indent 'complete)
   (global-corfu-mode 1)
   (corfu-history-mode 1)
   (corfu-popupinfo-mode 1))
+
+(use-package corfu-popupinfo
+  :ensure nil
+  :after corfu
+  :bind
+  (:map corfu-popupinfo-map
+   ("M-d" . corfu-popupinfo-toggle)
+   ("M-p" . corfu-popupinfo-scroll-down)
+   ("M-n" . corfu-popupinfo-scroll-up)))
 
 ;; Remembers cursor position in closed files
 (use-package saveplace
@@ -166,6 +150,7 @@
 
 (use-package recentf
   :ensure nil
+  :demand t
   :custom
   (recentf-max-saved-items 200)
   :config
@@ -180,7 +165,44 @@
   (completion-styles '(orderless basic))
   (completion-category-defaults nil)
   (completion-category-overrides
-   '((file (styles basic partial-completion)))))
+   '((file (styles basic partial-completion))
+     (eglot (styles orderless))
+     (eglot-capf (styles orderless)))))
+
+;; https://kristofferbalintona.me/posts/202203130102/
+;; https://www.youtube.com/watch?v=Vx0bSKF4y78&t=768s
+(use-package cape
+  :demand t
+  :bind ("C-c c" . cape-prefix-map)
+  :init
+  (add-hook 'completion-at-point-functions #'cape-file -10)
+  (add-hook 'completion-at-point-functions #'cape-keyword 90)
+  (add-hook 'completion-at-point-functions #'cape-dabbrev 91)
+  :config
+  (defun my/dev-capf-setup ()
+    "Combine active CIDER/Eglot Capfs without clobbering global Capfs."
+    (let ((primary
+           (delq nil
+                 (list (when (bound-and-true-p cider-mode)
+                         #'cider-complete-at-point)
+                       (when (and (fboundp 'eglot-managed-p) (eglot-managed-p))
+                         #'eglot-completion-at-point)))))
+      (if primary
+          (setq-local completion-at-point-functions
+                      (list #'cape-file
+                            (apply #'cape-capf-super
+                                   (append primary '(cape-keyword cape-dabbrev)))
+                            t))
+        (kill-local-variable 'completion-at-point-functions))))
+  (add-hook 'eglot-managed-mode-hook #'my/dev-capf-setup)
+  (add-hook 'cider-mode-hook #'my/dev-capf-setup))
+
+(use-package text-mode
+  :ensure nil
+  :hook
+  (text-mode . visual-line-mode)
+  :custom
+  (text-mode-ispell-word-completion nil))
 
 (use-package marginalia
   ;; Bind `marginalia-cycle' locally in the minibuffer.  To make the binding
@@ -203,14 +225,39 @@
                  nil
                  (window-parameters (mode-line-format . none)))))
 
+(defun my/meow-normal-in-edit-mode ()
+  (when (bound-and-true-p meow-motion-mode)
+    (meow-normal-mode 1)))
+
+(use-package grep
+  :ensure nil
+  :defer t
+  :hook (grep-edit-mode . my/meow-normal-in-edit-mode)
+  :bind (:map grep-mode-map
+              ("e" . grep-change-to-grep-edit-mode)))
+
+(use-package xref
+  :ensure nil
+  :defer t
+  :hook (xref-edit-mode . my/meow-normal-in-edit-mode))
+
 (use-package consult
-  :demand t
-  :config
+  :bind
+  (([remap switch-to-buffer]              . consult-buffer)
+   ([remap switch-to-buffer-other-window] . consult-buffer-other-window)
+   ([remap switch-to-buffer-other-frame]  . consult-buffer-other-frame)
+   ([remap project-switch-to-buffer]      . consult-project-buffer)
+   ([remap bookmark-jump]                 . consult-bookmark)
+   ([remap yank-pop]                      . consult-yank-pop)
+   ([remap goto-line]                     . consult-goto-line)
+   ([remap imenu]                         . consult-imenu))
+  :init
   (advice-add #'register-preview :override #'consult-register-window)
   (setq register-preview-delay 0.5
         xref-show-xrefs-function #'consult-xref
-        xref-show-definitions-function #'consult-xref
-        consult-narrow-key "<")
+        xref-show-definitions-function #'consult-xref)
+  :config
+  (setq consult-narrow-key "<")
   (consult-customize
    consult-theme :preview-key '(:debounce 0.2 any)
    consult-ripgrep consult-git-grep consult-grep consult-man
@@ -224,17 +271,6 @@
   :hook
   (embark-collect-mode . consult-preview-at-point-mode))
 
-;; https://kristofferbalintona.me/posts/202203130102/
-;; https://www.youtube.com/watch?v=Vx0bSKF4y78&t=768s
-(use-package cape
-  :demand t
-  :bind ("C-c c" . cape-prefix-map)
-  :init
-  (dolist (capf '(cape-file cape-keyword cape-dabbrev))
-    (remove-hook 'completion-at-point-functions capf))
-  (add-hook 'completion-at-point-functions #'cape-file 90)
-  (add-hook 'completion-at-point-functions #'cape-keyword 91)
-  (add-hook 'completion-at-point-functions #'cape-dabbrev 92))
 
 ;; TODO integrate Emacs into Window Buffer
 
@@ -257,12 +293,6 @@
 (use-package rainbow-delimiters
   :hook ((prog-mode . rainbow-delimiters-mode)))
 
-;;; ELDOC
-;; Eldoc provides helpful inline documentation for functions and variables
-;; in the minibuffer, enhancing the development experience. It can be particularly useful
-;; in programming modes, as it helps you understand the context of functions as you type.
-;; This package is built-in, so there's no need to fetch it separately.
-;; The following line enables Eldoc globally for all buffers.
 (use-package eldoc
   :ensure nil
   :custom
@@ -273,7 +303,6 @@
   :init
   (global-eldoc-mode 1))
 
-;; TODO: consider using eldoc-box later
 (use-package eldoc-box
   :commands eldoc-box-help-at-point
   :bind ("s-h" . eldoc-box-help-at-point))
@@ -284,11 +313,19 @@
 
 ;; Terminal
 
+(defun my/ghostel-setup ()
+  "Disable Meow and `global-hl-line-mode' locally inside Ghostel buffers."
+  (when (bound-and-true-p meow-mode)
+    (meow-mode -1))
+  (setq-local global-hl-line-mode nil))
+
 (use-package ghostel
   :commands (ghostel ghostel-status-next)
-  :hook (elpaca-after-init . ghostel-status-indicator-mode)
+  :hook
+  ((elpaca-after-init . ghostel-status-indicator-mode)
+   (ghostel-mode . my/ghostel-setup))
   :custom
-  (ghostel-shell '("/opt/local/bin/fish" "--login" "--interactive"))
+  (ghostel-shell (list my/fish-shell "--login" "--interactive"))
   (ghostel-initial-input-mode 'semi-char)
   (ghostel-shell-integration t)
   (ghostel-detect-password-prompts nil)
@@ -302,28 +339,29 @@
 
 (use-package ghostel-project
   :ensure nil
-  :after (ghostel project)
-  :bind (:map project-prefix-map
-         ("M" . ghostel-project-list-buffers))
-  :config
-  (add-to-list 'project-switch-commands '(ghostel-project-list-buffers "Ghostel buffers") t))
+  :defer t
+  :init
+  (with-eval-after-load 'project
+    (keymap-set project-prefix-map "M" #'ghostel-project-list-buffers)
+    (add-to-list 'project-switch-commands
+                 '(ghostel-project-list-buffers "Ghostel buffers") t)))
 
 (use-package consult-ghostel
-  :after (ghostel consult)
+  :ensure nil
   :hook (elpaca-after-init . consult-ghostel-mode)
-  :bind
-  (("C-x m" . consult-ghostel)
-   :map project-prefix-map
-   ("m" . consult-ghostel-project))
-  :config
-  (add-to-list 'project-switch-commands '(consult-ghostel-project "Ghostel") t))
+  :bind (("C-x m" . consult-ghostel))
+  :init
+  (with-eval-after-load 'project
+    (keymap-set project-prefix-map "m" #'consult-ghostel-project)
+    (add-to-list 'project-switch-commands
+                 '(consult-ghostel-project "Ghostel") t)))
 
 ;; Clojure
 
 (use-package clojure-mode :defer t)
 
-(use-package cider :defer t
-  :hook ((clojure-mode clojurescript-mode clojurec-mode) . cider-mode)
+(use-package cider
+  :defer t
   :custom
   (cider-repl-display-help-banner nil)
   (cider-repl-pop-to-buffer-on-connect nil)
@@ -332,40 +370,78 @@
   (cider-overlays-use-font-lock t))
 
 
-;; (use-package clj-refactor :defer t
-;;   :after cider
-;;   :hook (clojure-mode . clj-refactor-mode))
-
-;;(use-package add-node-modules-path)
-
-;; Version Control for Jujutsu
 ;;;; Version Control using Jujutsu
 
 (use-package magit
   :commands (magit-status magit-dispatch))
 
 (use-package transient :defer t)
-(use-package with-editor :defer t)
-
-(use-package vc-jj
-  :after project)
 
 ;; https://blog.alarsyo.net/posts/2025/02/on-jujutsu-and-magit/#know-more-about-jj
 (use-package majutsu
   :ensure (:host github :repo "0WD0/majutsu")
-  :commands (majutsu majutsu-log majutsu-dispatch))
+  :commands (majutsu
+             majutsu-log
+             majutsu-dispatch
+             majutsu-diff
+             majutsu-ediff)
+  :init
+  (with-eval-after-load 'project
+    (keymap-set project-prefix-map "j" #'majutsu)
+    (add-to-list 'project-switch-commands
+                 '(majutsu "Majutsu") t))
+  :config
+  (with-eval-after-load 'embark
+    (require 'majutsu-embark nil t)))
+
+(use-package vc
+  :ensure nil
+  :custom
+  (vc-allow-async-diff t)
+  (vc-async-checkin t)
+  :config
+  ;; Prefer Jujutsu over Git in colocated repositories.
+  (setq vc-handled-backends
+        (cons 'JJ (delq 'JJ vc-handled-backends))))
+
+(use-package vc-jj
+  :demand t)
+
+(use-package diff-mode
+  :ensure nil
+  :defer t
+  :custom
+  (diff-font-lock-syntax 'hunk-also)
+  (diff-refine 'navigation))
+
+(defun my/diff-hl-refresh-visible-buffers ()
+  "Refresh `diff-hl' in visible file-visiting buffers after Majutsu updates."
+  (dolist (win (window-list nil 'no-minibuf))
+    (with-current-buffer (window-buffer win)
+      (when (and (bound-and-true-p diff-hl-mode)
+                 buffer-file-name)
+        (diff-hl-update)))))
 
 (use-package diff-hl
   :hook
   ((elpaca-after-init . global-diff-hl-mode)
    (magit-pre-refresh . diff-hl-magit-pre-refresh)
-   (magit-post-refresh . diff-hl-magit-post-refresh))
+   (magit-post-refresh . diff-hl-magit-post-refresh)
+   (majutsu-refresh-buffer . my/diff-hl-refresh-visible-buffers))
   :custom
   (diff-hl-disable-on-remote t)
-  ;; Uncomment if indicators clash with Flymake or buffer boundaries on the left fringe:
-  ;; (diff-hl-side 'right)
   :config
   (diff-hl-flydiff-mode 1))
+
+(use-package flymake
+  :ensure nil
+  :bind
+  (:map flymake-mode-map
+   ("M-n" . flymake-goto-next-error)
+   ("M-p" . flymake-goto-prev-error))
+  :custom
+  (flymake-no-changes-timeout 0.5)
+  (flymake-show-diagnostics-at-end-of-line 'short))
 
 ;; Janet
 (use-package janet-mode
@@ -397,7 +473,32 @@
   (interactive)
   (avy-jump "[][(){}\"]"))
 
+(defvar avy-all-windows)
+(defvar avy-action)
+
+(defun my/avy-symex (&optional force)
+  "Select an opening delimiter in this window and enter Symex.
+With prefix argument FORCE, bypass the Symex entry guard."
+  (interactive "P")
+  (unless (or force (my/symex-supported-p))
+    (user-error "Symex is not configured for %s (use C-u to force)" major-mode))
+  (let ((avy-all-windows nil)
+        (avy-action nil)
+        (current-prefix-arg nil))
+    (avy-jump (rx (or "(" "[" "{" "\""))
+              :pred (lambda ()
+                      (save-match-data
+                        (save-excursion
+                          (let ((ppss (syntax-ppss (match-beginning 0))))
+                            ;; Exclude strings (including closing quotes),
+                            ;; comments, and escaped delimiters like `?\('.
+                            (not (or (nth 8 ppss) (nth 5 ppss)))))))
+              :action (lambda (position)
+                        (avy-action-goto position)
+                        (my/symex-enter force)))))
+
 (use-package avy
+  :demand t
   :config
   (avy-setup-default)
   :bind
@@ -416,76 +517,263 @@
    ([remap describe-command]  . helpful-command)
    ("C-h C-d"                 . helpful-at-point)))
 
-;; Can allow editing grep results in collected buffer
-(use-package grep
+;; Treesit
+
+(use-package treesit
   :ensure nil
-  :defer t
-  :bind (:map grep-mode-map
-              ("e" . grep-change-to-grep-edit-mode)))
+  :custom
+  (treesit-auto-install-grammar 'ask)
+  ;; Pick only the non-Lisp modes you actually edit:
+  (treesit-enabled-modes
+   '(bash-ts-mode json-ts-mode yaml-ts-mode toml-ts-mode python-ts-mode)))
 
 ;;;; Keybinds
 
+;; Paren Matching
 
-;; Great Smartparens guide: 
-;; https://ebzzry.com/en/emacs-pairs/
-(use-package smartparens
-  :preface
-  (declare-function sp-wrap-with-pair "smartparens")
+(use-package elec-pair
+  :ensure nil
+  :hook ((prog-mode . electric-pair-local-mode)
+         (text-mode . electric-pair-local-mode))
+  :custom
+  ;; Prevents auto-pairing a quote/paren immediately before a word character.
+  (electric-pair-inhibit-predicate #'electric-pair-conservative-inhibit))
 
-  (defun my/sp-wrap-double-quote (&optional _arg)
-    "Wrap the active region or sexp in double quotes."
-    (interactive "P")
-    (require 'smartparens-config)
-    (sp-wrap-with-pair "\""))
+;;;; Structural Editing
 
-  (defvar-keymap my/sp-wrap-map
-    :doc "Wrap active region or sexp with Smartparens."
-    :prefix t
-    "s" #'sp-wrap-square
-    "c" #'sp-wrap-curly
-    "r" #'sp-wrap-round
-    "g" #'my/sp-wrap-double-quote)
-  :hook
-  ((prog-mode . smartparens-mode)
-   (text-mode . smartparens-mode))
-  :bind
-  (("C-c w" . my/sp-wrap-map)
-   ;; Traversal
-   ("A-l" . sp-forward-sexp)
-   ("A-k" . sp-backward-sexp)
-   ("A-j" . sp-beginning-of-sexp)
-   ("A-;" . sp-end-of-sexp)
-   ("A-u" . sp-backward-down-sexp)
-   ("A-i" . sp-down-sexp)
-   ("A-o" . sp-backward-up-sexp)
-   ("A-p" . sp-up-sexp)
-   ("A-n" . sp-previous-sexp)
-   ("A-m" . sp-next-sexp)
-   ;; Mutation
-   ("A-r" . sp-splice-sexp)
-   ("A-e" . sp-unwrap-sexp)
-   ("A-w" . sp-rewrap-sexp)
-   ("A-f" . sp-forward-slurp-sexp)
-   ("A-d" . sp-backward-slurp-sexp)
-   ("A-s" . sp-forward-barf-sexp)
-   ("A-a" . sp-backward-barf-sexp))
+(defun my/symex-supported-p ()
+  "Entry policy: allow Symex in configured Lisp modes or buffers with a parser.
+Note that an embedded Tree-sitter parser may cover only part of a buffer."
+  (or (derived-mode-p (bound-and-true-p symex-lisp-modes))
+      (and (fboundp 'treesit-parser-list)
+           (treesit-parser-list))))
+
+(defun my/symex-enter (&optional force)
+  "Enter Symex mode according to `my/symex-supported-p'.
+With prefix argument FORCE, bypass the guard without adding a parser."
+  (interactive "P")
+  (if (or force (my/symex-supported-p))
+      (symex-mode-interface)
+    (user-error "Symex is not configured for %s (use C-u to force)" major-mode)))
+
+(use-package symex-core
+  :ensure (:host github :repo "drym-org/symex.el"
+           :files ("symex-core/symex*.el"))
   :config
-  (require 'smartparens-config))
+  (add-to-list 'symex-lisp-modes 'janet-mode))
 
+(use-package symex
+  :after symex-core
+  :demand t
+  :ensure (:host github :repo "drym-org/symex.el"
+           :files ("symex/symex*.el" "symex/doc/*.texi" "symex/doc/figures"))
+  :bind
+  ;; Uses Right-Control + `;' (preserves `s-;' for `embark-act').
+  ("A-;" . my/symex-enter)
+  :config
+  (symex-mode 1))
 
+(use-package symex-ide
+  :after symex
+  :demand t
+  :ensure (:host github :repo "drym-org/symex.el"
+           :files ("symex-ide/symex*.el"))
+  :config
+  (symex-ide-mode 1))
 
+;;;; Meow <-> Symex State Bridge
 
-;; Unused Binds
-; ("A-l" . sp-beginning-of-sexp)
-; ("A-;" . sp-end-of-sexp)
-; ("A-m" . sp-next-sexp)
-; ("A-n" . sp-previous-sexp)
-; ("A-t" . sp-backward-unwrap-sexp)
-; ("A-v" . sp-kill-sexp)
-; ("A-c" . sp-backward-kill-sexp)
-; ("A-x" . sp-kill-hybrid-sexp)
-; ("A-p" . sp-forward-symbol)
-; ("A-o" . sp-backward-symbol)
+;; Verify exact command names against your installed Symex revision via:
+;;   M-x describe-keymap RET symex-editing-mode-map
+;; Especially check the bindings for `a', `A', `w', `W', `C', and `RET'.
+(defvar my/symex-insert-exit-commands
+  '(symex-insert-before
+    symex-insert-after
+    symex-insert-at-beginning
+    symex-append-at-end
+    symex-change
+    symex-open-line-after
+    symex-open-line-before
+    symex-enter-lowest)
+  "Symex commands that should land in Meow Insert when they succeed.")
+
+(defvar-local my/symex--entered-from-motion nil
+  "Non-nil if Symex was entered from Meow `motion' state.")
+
+(defvar-local my/symex--exit-to-insert nil
+  "Non-nil when a successful Symex insertion command is exiting to Insert.")
+
+;; Keep private Meow state helpers isolated in one place so
+;; `meow-switch-state-hook' continues to run on every transition.
+(defun my/symex--meow-state ()
+  "Return the current Meow state symbol."
+  (meow--current-state))
+
+(defun my/symex--meow-switch (state)
+  "Switch Meow to STATE, running `meow-switch-state-hook'."
+  (when (bound-and-true-p meow-mode)
+    (meow--switch-state state)))
+
+(defun my/symex--reset-exit-flag ()
+  "Clear any leftover insert-exit flag before the next Symex command."
+  (setq my/symex--exit-to-insert nil))
+
+(defun my/symex--insert-exit-around (orig-fn &rest args)
+  "Request Meow Insert only after ORIG-FN completes without error or quit."
+  (let ((was-active (bound-and-true-p symex-editing-mode)))
+    (prog1 (apply orig-fn args)
+      ;; Reached only when ORIG-FN returned normally.
+      (when was-active
+        (if (bound-and-true-p symex-editing-mode)
+            ;; Standard Lithium :exit command; mode exits next in unwind-protect.
+            (setq my/symex--exit-to-insert t)
+          ;; Command exited Symex internally before returning.
+          (my/symex--meow-switch 'insert))))))
+
+(defun my/symex-on-enter ()
+  "Enter Meow's `symex' state after `symex-editing-mode' activates."
+  (when (bound-and-true-p meow-mode)
+    (setq my/symex--entered-from-motion (eq (my/symex--meow-state) 'motion)
+          my/symex--exit-to-insert nil)
+    (add-hook 'pre-command-hook #'my/symex--reset-exit-flag nil t)
+    (my/symex--meow-switch 'symex)))
+
+(defun my/symex-on-exit ()
+  "Leave Meow's `symex' state after `symex-editing-mode' deactivates.
+Successful insertion commands enter Insert; ordinary exits restore
+Motion if entry came from Motion, otherwise Normal."
+  (remove-hook 'pre-command-hook #'my/symex--reset-exit-flag t)
+  (let ((to-insert my/symex--exit-to-insert)
+        (return-motion my/symex--entered-from-motion))
+    (setq my/symex--exit-to-insert nil
+          my/symex--entered-from-motion nil)
+    (my/symex--meow-switch
+     (cond (to-insert 'insert)
+           (return-motion 'motion)
+           (t 'normal)))))
+
+(defface meow-symex-cursor
+  '((t :inherit meow-beacon-cursor))
+  "Cursor face used in Meow's `symex' state."
+  :group 'meow)
+
+(defvar meow-symex-state-keymap
+  (let ((map (make-sparse-keymap)))
+    (suppress-keymap map t)
+    map)
+  "Fallback keymap for Meow's `symex' state.")
+
+(with-eval-after-load 'meow
+  (meow-define-state symex
+    "Meow state active while `symex-editing-mode' is enabled."
+    :lighter " [S]"
+    :keymap meow-symex-state-keymap
+    :face meow-symex-cursor)
+  (setq meow-cursor-type-symex 'hollow)
+  (add-to-list 'meow-replace-state-name-list '(symex . "SYMEX")))
+
+(with-eval-after-load 'symex
+  (dolist (cmd my/symex-insert-exit-commands)
+    (advice-add cmd :around #'my/symex--insert-exit-around))
+  (add-hook 'symex-editing-mode-post-entry-hook #'my/symex-on-enter)
+  (add-hook 'symex-editing-mode-post-exit-hook #'my/symex-on-exit))
+
+;; Wrapping Function
+
+(defvar meow-char-thing-table)
+(declare-function meow-thing-prompt "meow-thing")
+
+(setq delete-pair-blink-delay 0)
+
+(defun my/wrap--scan-bounds (start n)
+  "Return (BEG . END) for N balanced sexps from START, or nil.
+Skips whitespace and comments, and includes adjacent prefix characters."
+  (let ((parse-sexp-ignore-comments t))
+    (when-let* ((end (condition-case nil
+                         (scan-sexps start n)
+                       (scan-error nil)))
+                (beg (condition-case nil
+                         (scan-sexps end (- n))
+                       (scan-error nil))))
+      (when (if (> n 0) (<= start beg) (<= beg start))
+        (let ((lo (min beg end))
+              (hi (max beg end)))
+          (save-excursion
+            (goto-char lo)
+            (backward-prefix-chars)
+            (cons (if (> n 0) (max start (point)) (point)) hi)))))))
+
+(defun my/wrap-region-or-sexp (open close &optional arg)
+  "Wrap active region, or ARG sexps at point, with literal OPEN and CLOSE.
+With no active region and no prefix ARG, wraps the sexp at point (even
+from inside a symbol).  On horizontal whitespace, wraps the next sexp
+instead of the preceding one.  With numeric ARG, wraps N sexps starting
+at the current symbol boundary when inside a symbol; ARG 0 (or no sexp
+found without ARG) inserts an empty pair with point inside."
+  (let* ((region-p (use-region-p))
+         (bounds
+          (cond
+           (region-p
+            (cons (region-beginning) (region-end)))
+           (arg
+            (let ((n (prefix-numeric-value arg)))
+              (unless (zerop n)
+                (let* ((inside (bounds-of-thing-at-point 'symbol))
+                       (start (if (and inside (< (car inside) (point) (cdr inside)))
+                                  (if (> n 0) (car inside) (cdr inside))
+                                (point))))
+                  (or (my/wrap--scan-bounds start n)
+                      (user-error "No balanced sexp to wrap"))))))
+           (t
+            (or (unless (looking-at-p "[ \t]")
+                  (bounds-of-thing-at-point 'sexp))
+                (my/wrap--scan-bounds (point) 1))))))
+    (if (not bounds)
+        (progn
+          (insert open close)
+          (backward-char (length close)))
+      (let ((beg (car bounds))
+            (end (cdr bounds)))
+        (atomic-change-group
+          (goto-char end)
+          (insert close)
+          (goto-char beg)
+          (insert open)
+          (when region-p
+            (deactivate-mark))
+          ;; Leave point on the opening delimiter (ideal for Meow,
+          ;; `delete-pair', and Symex).
+          (goto-char beg))))))
+
+(defvar my/wrap-alist
+  '((?r round  "("  ")")
+    (?s square "["  "]")
+    (?c curly  "{"  "}")
+    (?g string "\"" "\"")
+    (?l code   "`"  "`")
+    (?u unwrap nil  nil))
+  "Alist of (CHAR LABEL OPEN CLOSE) for `my/wrap'.")
+
+(defun my/wrap (&optional arg)
+  "Prompt for a delimiter and wrap the region or ARG sexps.
+Choose `u' to run `delete-pair' with ARG (unwraps the pair following
+point, or preceding point with a negative ARG, when recognized by the
+mode's `forward-sexp' and `insert-pair-alist')."
+  (interactive "P")
+  (require 'meow)
+  (let ((ch (let ((meow-char-thing-table
+                   (mapcar (lambda (entry)
+                             (cons (car entry) (cadr entry)))
+                           my/wrap-alist)))
+              (meow-thing-prompt "Wrap: "))))
+    (when ch
+      (pcase (assq ch my/wrap-alist)
+        (`(,_ unwrap . ,_)     (delete-pair arg))
+        (`(,_ ,_ ,open ,close) (my/wrap-region-or-sexp open close arg))
+        (_ (user-error "Unknown wrap key: %s"
+                       (key-description (vector ch))))))))
+
+(keymap-global-set "C-c w" #'my/wrap)
 
 ;; Meow Spacebar Prefixes
 (defvar my/leader-prefixes (make-hash-table :test #'equal)
@@ -548,13 +836,6 @@ Each binding is (KEY COMMAND) or (KEY :prefix TITLE)."
       ("d" consult-flymake)
       ("D" flymake-show-project-diagnostics))
     
-    (my/defleader-prefix "eglot"
-      ("s" eglot)
-      ("q" eglot-shutdown)
-      ("a" eglot-code-actions)
-      ("r" eglot-rename)
-      ("f" eglot-format-buffer))
-
     (my/defleader-prefix "cider"
       ;; connection/session
       ("j" cider-jack-in)
@@ -615,7 +896,10 @@ Each binding is (KEY COMMAND) or (KEY :prefix TITLE)."
       ("o" consult-outline)
       ("j" majutsu)
       ("J" majutsu-log)
-      ("d" difftastic-magit-diff-buffer-file)
+      ("d" vc-diff)           ; current file diff via vc-jj (async)
+      ("D" vc-root-diff)      ; full workspace diff via vc-jj (async)
+      ("E" majutsu-ediff)     ; 2/3-way visual diff & conflict resolution
+      ("a" vc-annotate)       ; blame via vc-jj
       ("B" difftastic-buffers)
       ("h" :prefix "hunks")
       ("e" :prefix "eglot")
@@ -649,6 +933,9 @@ Each binding is (KEY COMMAND) or (KEY :prefix TITLE)."
       ("X" delete-window)
       ("O" delete-other-windows)
       ("=" balance-windows)
+      ("t" window-layout-transpose)
+      ("u" winner-undo)
+      ("r" winner-redo)
       ("w" consult-buffer-other-window)
       ("f" consult-buffer-other-frame))
 
@@ -663,6 +950,7 @@ Each binding is (KEY COMMAND) or (KEY :prefix TITLE)."
       ("p" project-switch-project)
       ("f" project-find-file)
       ("d" project-dired)
+      ("j" majutsu)
       ("t" ghostel-project-new)
       ("b" consult-project-buffer))
     
@@ -682,7 +970,7 @@ Each binding is (KEY COMMAND) or (KEY :prefix TITLE)."
     (my/defleader-prefix "help"
       ("h" helpful-at-point)
       ("k" embark-bindings))
-
+   
     (meow-leader-define-key   
      (cons "a" (my/leader-prefix "active buffer"))
      (cons "d" (my/leader-prefix "dev"))
@@ -694,6 +982,8 @@ Each binding is (KEY COMMAND) or (KEY :prefix TITLE)."
      (cons "s" (my/leader-prefix "search"))
      (cons "n" (my/leader-prefix "narrow"))
      (cons "?" (my/leader-prefix "help"))
+     '("j" . "H-j")
+     '("k" . "H-k")
      
      ;; Use SPC (0-9) for digit arguments.
      '("1" . meow-digit-argument)
@@ -708,9 +998,9 @@ Each binding is (KEY COMMAND) or (KEY :prefix TITLE)."
      '("0" . meow-digit-argument)
      '("/" . meow-keypad-describe-key))
     (meow-motion-overwrite-define-key
-     '("<escape>" . ignore)
-     '("j" . meow-next)
-     '("k" . meow-prev))
+       '("<escape>" . ignore)
+       '("j" . meow-next)
+       '("k" . meow-prev))
     (meow-normal-define-key
      '("0" . meow-expand-0)
      '("9" . meow-expand-9)
@@ -731,6 +1021,9 @@ Each binding is (KEY COMMAND) or (KEY :prefix TITLE)."
      '("K" . meow-prev-expand)
      '("l" . meow-right)
      '("L" . meow-right-expand)
+     ;; Symex
+     '("t" . my/symex-enter)
+     '("T" . my/avy-symex)
      ;; Traversal
      '("b" . meow-back-word)
      '("B" . meow-back-symbol)
@@ -740,8 +1033,8 @@ Each binding is (KEY COMMAND) or (KEY :prefix TITLE)."
      '("F" . meow-visit)
      '("n" . meow-search)
      ;; Negate & Reverse
-     '("-" . negative-argument)
-     '(";" . meow-reverse)
+     '("R" . negative-argument)
+     '("r" . meow-reverse)
      ;; Making Regions
      '("," . meow-inner-of-thing)
      '("." . meow-bounds-of-thing)
@@ -750,7 +1043,7 @@ Each binding is (KEY COMMAND) or (KEY :prefix TITLE)."
      '("m" . meow-join)
      '("o" . meow-block)
      '("O" . meow-to-block)
-     ;; Using Regions
+     
      '("g" . meow-cancel-selection)
      '("G" . meow-grab)
      '("p" . meow-yank)
@@ -768,11 +1061,11 @@ Each binding is (KEY COMMAND) or (KEY :prefix TITLE)."
      '("D" . meow-backward-delete)
      ;; Other
      '("Q" . meow-quit)
-     '("c" . comment-dwim)
-     '("r" . meow-change)
-     '("R" . meow-replace)
+     '(";" . comment-dwim)
+     '("c" . meow-change)
+     '("C" . meow-replace)
      '("/" . meow-last-buffer)
-     '("s" . my/sp-wrap-map)
+     '("s" . my/wrap)
      '("v" . meow-kill)
      '("u" . meow-undo)
      '("w" . meow-mark-word)
@@ -782,9 +1075,6 @@ Each binding is (KEY COMMAND) or (KEY :prefix TITLE)."
      '("'" . repeat)
      '("<escape>" . ignore)))
   (meow-setup)
-  (add-hook 'ghostel-mode-hook
-          (lambda ()
-            (meow-mode -1)))
   (meow-global-mode 1)
   :custom 
   (meow-use-clipboard t))
@@ -851,19 +1141,29 @@ Each binding is (KEY COMMAND) or (KEY :prefix TITLE)."
 ;; Customize later: https://github.com/emacs-dashboard/emacs-dashboard
 (use-package dashboard
   :after nerd-icons
-  :config
-  (setq dashboard-items '((projects  . 6)
-			  (registers . 6)
-			  (recents   . 15)
-                          (bookmarks . 15)))
-  (setq dashboard-display-icons-p t)
-  (setq dashboard-icon-type 'nerd-icons)
-  (setq dashboard-set-heading-icons t)
-  (setq dashboard-set-file-icons t)
-  (add-hook 'server-after-make-frame-hook 'dashboard-open)
-  (lambda () (get-buffer-create dashboard-buffer-name))
-  (add-hook 'elpaca-after-init-hook #'dashboard-insert-startupify-lists)
-  (add-hook 'elpaca-after-init-hook #'dashboard-initialize))
+  :demand t
+  :custom
+  (dashboard-projects-backend 'project-el)
+  (dashboard-items '((projects  . 6)
+                     (registers . 6)
+                     (recents   . 15)
+                     (bookmarks . 15)))
+  (dashboard-display-icons-p t)
+  (dashboard-icon-type 'nerd-icons)
+  (dashboard-set-heading-icons t)
+  (dashboard-set-file-icons t)
+  :init
+  (setq initial-buffer-choice #'dashboard-open)
+  ;; Append (`t') so list population runs before dashboard initialization.
+  (add-hook 'elpaca-after-init-hook #'dashboard-insert-startupify-lists t)
+  (add-hook 'elpaca-after-init-hook #'dashboard-initialize t))
+
+;;;; Windowing
+
+(use-package winner
+  :ensure nil
+  :init
+  (winner-mode 1))
 
 ;;;; Themes
 
@@ -877,6 +1177,7 @@ Each binding is (KEY COMMAND) or (KEY :prefix TITLE)."
   :after (marginalia nerd-icons)
   :demand t
   :config
+  (nerd-icons-completion-mode 1)
   (add-hook 'marginalia-mode-hook
             #'nerd-icons-completion-marginalia-setup)
   (nerd-icons-completion-marginalia-setup))
@@ -890,18 +1191,7 @@ Each binding is (KEY COMMAND) or (KEY :prefix TITLE)."
 
 (setq inhibit-compacting-font-caches t)
 
-(defvar my/default-font-height 180)
-
-(defun my-set-font-size (&optional frame)
-  "Set font size for FRAME."
-  (let ((frame (or frame (selected-frame))))
-    (when (display-graphic-p frame)
-      (set-face-attribute 'default frame :height my/default-font-height))))
-
-(add-hook 'after-make-frame-functions #'my-set-font-size)
-
-(when (display-graphic-p)
-  (my-set-font-size))
+(set-face-attribute 'default nil :height 180)
 
 ;;;; File Management
 
@@ -913,7 +1203,7 @@ Each binding is (KEY COMMAND) or (KEY :prefix TITLE)."
   (kept-new-versions 6)
   (kept-old-versions 2)
   (delete-old-versions t)
-  (vc-make-backup-files t)
+  (vc-make-backup-files nil)
   (delete-by-moving-to-trash t))
 
 (use-package consult-dir
@@ -928,16 +1218,8 @@ Each binding is (KEY COMMAND) or (KEY :prefix TITLE)."
   :init
   (global-auto-revert-mode 1)
   :custom
-  ;; Some systems don't do file notifications well: https://todo.sr.ht/~ashton314/emacs-bedrock/11
-  ;(auto-revert-avoid-polling t)
-  (auto-revert-avoid-polling nil)
-  (auto-revert-interval 5)
-  (auto-revert-check-vc-info t))
-
-;;;; Garbage Collector Magic Hack
-(use-package gcmh
-  :config
-  (gcmh-mode t))
+  (auto-revert-avoid-polling t)
+  (auto-revert-check-vc-info nil))
 
 (use-package ace-window
   :bind
@@ -997,30 +1279,12 @@ Each binding is (KEY COMMAND) or (KEY :prefix TITLE)."
 
 (use-package difftastic-bindings
   :ensure nil
-  :after magit
-  :config
-  (difftastic-bindings-mode 1))
-
-(use-package flymake
-  :ensure nil
-  :bind
-  (:map flymake-mode-map
-   ("M-n" . flymake-goto-next-error)
-   ("M-p" . flymake-goto-prev-error))
-  :custom
-  (flymake-no-changes-timeout 0.5)
-  ;; Emacs 30/31 inline diagnostics; set to nil if you prefer only the fringe/echo area.
-  (flymake-show-diagnostics-at-end-of-line 'short))
+  :hook (elpaca-after-init . difftastic-bindings-mode))
 
 (use-package prog-mode
   :ensure nil
   :hook
   (prog-mode . display-line-numbers-mode))
-
-(use-package text-mode
-  :ensure nil
-  :hook
-  (text-mode . visual-line-mode))
 
 (use-package minibuffer
   :ensure nil
@@ -1053,13 +1317,3 @@ Each binding is (KEY COMMAND) or (KEY :prefix TITLE)."
   (switch-to-buffer-obey-display-actions t) ; Make switching buffers more consistent
   (kill-buffer-quit-windows t)
   (show-trailing-whitespace nil))
-
-;;;; TODO
-
-;; Magit
-
-;; Magit-Todos
-
-;; Magit-Delta
-
-;; Diff-hl

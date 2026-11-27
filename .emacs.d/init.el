@@ -48,8 +48,6 @@
 
 (setq use-package-always-ensure t)
 
-(use-package compat)
-
 ;;;; Immediate no-littering
 (use-package no-littering
   :ensure (:wait t)
@@ -65,6 +63,45 @@
     (setq auto-save-file-name-transforms `((".*" ,auto-save-dir t))
           backup-directory-alist `(("." . ,backup-dir))))
   (setq custom-file (no-littering-expand-etc-file-name "custom.el")))
+
+;; http://xahlee.info/emacs/emacs/emacs_keybinding_list.html
+(defun remove-alt-default-bindings ()
+  (let ((alt-keys
+         '("A-SPC" "A-!" "A-$" "A-+" "A--" "A-<" "A->" "A-?" "A-C" "A-E"
+           "A-L" "A-P" "A-R" "A-S" "A-T" "A-Y" "A-[" "A-]" "A-c" "A-m"
+           "A-o" "A-u" "A-x" "A-{" "A-|" "A-}")))
+    (dolist (key-str alt-keys)
+      (let ((key (condition-case nil (kbd key-str) (error nil))))
+        (when key
+          (when (commandp (lookup-key (current-global-map) key))
+            (global-unset-key key))
+          (when (boundp 'key-translation-map)
+            (define-key key-translation-map key nil))
+          (when (boundp 'function-key-map)
+            (define-key function-key-map key nil))
+          (when (boundp 'local-function-key-map)
+            (define-key local-function-key-map key nil))
+          (when (boundp 'input-decode-map)
+            (define-key input-decode-map key nil)))))
+    (message "Remove Default Alt Bindings: %d" (length alt-keys))))
+
+;; macOS input
+(when (eq system-type 'darwin)
+  (setq ns-right-option-modifier 'super
+        ns-right-control-modifier 'alt)
+  (remove-alt-default-bindings))
+
+(use-package exec-path-from-shell
+  :if (eq system-type 'darwin)
+  :ensure (:wait t)
+  :demand t
+  :custom
+  (exec-path-from-shell-shell-name "/opt/local/bin/fish")
+  (exec-path-from-shell-arguments '("-l"))
+  ;; Add API keys (e.g. "OPENAI_API_KEY") here if you don't use auth-source.
+  (exec-path-from-shell-variables '("PATH" "SSH_AUTH_SOCK"))
+  :config
+  (exec-path-from-shell-initialize))
 
 (defun my/load-custom-file ()
   "Load saved customizations after Elpaca has configured packages."
@@ -93,7 +130,33 @@
 ;; Persist history over Emacs restarts. Vertico sorts by history position.
 (use-package savehist
   :ensure nil
-  :init (savehist-mode))
+  :custom
+  (savehist-additional-variables '(corfu-history))
+  :init
+  (savehist-mode 1))
+
+(use-package corfu
+  :custom
+  (corfu-cycle t)
+  (corfu-popupinfo-delay '(0.5 . 0.2))
+  ;; Uncomment for automatic completion popups:
+  ;; (corfu-auto t)
+  ;; (corfu-auto-delay 0.2)
+  ;; (corfu-auto-prefix 2)
+  :bind
+  (("A-SPC" . completion-at-point)
+   ("C-c SPC" . completion-at-point)
+   :map corfu-map
+   ([remap ignore] . corfu-quit)
+   ("SPC" . corfu-insert-separator)
+   ("M-d" . corfu-popupinfo-toggle)
+   ("M-p" . corfu-popupinfo-scroll-down)
+   ("M-n" . corfu-popupinfo-scroll-up))
+  :init
+  (setq tab-always-indent 'complete)
+  (global-corfu-mode 1)
+  (corfu-history-mode 1)
+  (corfu-popupinfo-mode 1))
 
 ;; Remembers cursor position in closed files
 (use-package saveplace
@@ -107,9 +170,9 @@
   (recentf-max-saved-items 200)
   :config
   (add-to-list 'recentf-exclude
-               (concat "\\`" (regexp-quote no-littering-var-directory)))
+               (recentf-expand-file-name no-littering-var-directory))
   (add-to-list 'recentf-exclude
-               (concat "\\`" (regexp-quote no-littering-etc-directory)))
+               (recentf-expand-file-name no-littering-etc-directory))
   (recentf-mode 1))
 
 (use-package orderless
@@ -130,20 +193,16 @@
 ;; https://github.com/oantolin/embark/
 (use-package embark
   :bind
-  (("s-;" . embark-act))         ;; pick some comfortable binding
-   ;;("s-m" . embark-dwim)        ;; good alternative: M-.
+  (("s-;" . embark-act)
+   ("s-m" . embark-dwim))
   :init
-  ;; Optionally replace the key help with a completing-read interface
   (setq prefix-help-command #'embark-prefix-help-command)
   :config
-  ;; Hide the mode line of the Embark live/completions buffers
   (add-to-list 'display-buffer-alist
                '("\\`\\*Embark Collect \\(Live\\|Completions\\)\\*"
                  nil
                  (window-parameters (mode-line-format . none)))))
 
-;; https://www.matem.unam.mx/~omar/apropos-emacs.html#the-case-against-whics-key-a-polemic
-;; TODO: worth reading over! https://github.com/minad/consult
 (use-package consult
   :demand t
   :config
@@ -161,20 +220,9 @@
    :preview-key '(:debounce 0.4 any)))
 
 (use-package embark-consult
-  :after (embark consult))
-
-;; TODO: set up Corfu later
-;; https://github.com/meatcar/emacs.d
-;; https://github.com/minad/corfu
-(use-package corfu
-  :bind
-  (("A-SPC" . completion-at-point)
-   ("C-c SPC" . completion-at-point)
-   :map corfu-map
-   ([remap ignore] . corfu-quit)
-   ("SPC" . corfu-insert-separator))
-  :init
-  (global-corfu-mode 1))
+  :after (embark consult)
+  :hook
+  (embark-collect-mode . consult-preview-at-point-mode))
 
 ;; https://kristofferbalintona.me/posts/202203130102/
 ;; https://www.youtube.com/watch?v=Vx0bSKF4y78&t=768s
@@ -230,51 +278,45 @@
   :commands eldoc-box-help-at-point
   :bind ("s-h" . eldoc-box-help-at-point))
 
-;; LSP
 (use-package eglot
   :ensure nil
   :defer t)
 
-(use-package flymake
-  :ensure nil)
-
 ;; Terminal
 
-(use-package exec-path-from-shell
-  :if (eq system-type 'darwin)
-  :ensure (:wait t)
-  :demand t
-  :custom
-  (exec-path-from-shell-shell-name "/opt/local/bin/fish")
-  (exec-path-from-shell-arguments '("-l"))
-  (exec-path-from-shell-variables '("PATH"))
-  :config
-  (exec-path-from-shell-initialize))
-
 (use-package ghostel
-  :commands ghostel
-
+  :commands (ghostel ghostel-status-next)
+  :hook (elpaca-after-init . ghostel-status-indicator-mode)
   :custom
   (ghostel-shell '("/opt/local/bin/fish" "--login" "--interactive"))
   (ghostel-initial-input-mode 'semi-char)
   (ghostel-shell-integration t)
   (ghostel-detect-password-prompts nil)
   (ghostel-enable-osc52 t)
-
+  (ghostel-status-auto-acknowledge 'seen)
   :bind
-  (("C-x m" . ghostel)
-   :map ghostel-semi-char-mode-map
+  (:map ghostel-semi-char-mode-map
    ("s-v" . ghostel-yank)
    :map ghostel-char-mode-map
    ("s-v" . ghostel-yank)))
 
 (use-package ghostel-project
+  :ensure nil
+  :after (ghostel project)
   :bind (:map project-prefix-map
-         ("m" . ghostel-project)
          ("M" . ghostel-project-list-buffers))
   :config
-  (add-to-list 'project-switch-commands '(ghostel-project "Ghostel") t)
   (add-to-list 'project-switch-commands '(ghostel-project-list-buffers "Ghostel buffers") t))
+
+(use-package consult-ghostel
+  :after (ghostel consult)
+  :hook (elpaca-after-init . consult-ghostel-mode)
+  :bind
+  (("C-x m" . consult-ghostel)
+   :map project-prefix-map
+   ("m" . consult-ghostel-project))
+  :config
+  (add-to-list 'project-switch-commands '(consult-ghostel-project "Ghostel") t))
 
 ;; Clojure
 
@@ -313,6 +355,18 @@
   :ensure (:host github :repo "0WD0/majutsu")
   :commands (majutsu majutsu-log majutsu-dispatch))
 
+(use-package diff-hl
+  :hook
+  ((elpaca-after-init . global-diff-hl-mode)
+   (magit-pre-refresh . diff-hl-magit-pre-refresh)
+   (magit-post-refresh . diff-hl-magit-post-refresh))
+  :custom
+  (diff-hl-disable-on-remote t)
+  ;; Uncomment if indicators clash with Flymake or buffer boundaries on the left fringe:
+  ;; (diff-hl-side 'right)
+  :config
+  (diff-hl-flydiff-mode 1))
+
 ;; Janet
 (use-package janet-mode
   :mode "\\.janet\\'")
@@ -324,8 +378,7 @@
 ;; Markdown
 (use-package markdown-mode
   :mode ("\\.md\\'" . gfm-mode)
-  :hook ((markdown-mode . visual-line-mode)
-         (markdown-mode . visual-fill-column-mode))
+  :hook (markdown-mode . visual-fill-column-mode)
   :custom
   (markdown-header-scaling t)
   (markdown-fontify-code-blocks-natively t)
@@ -334,6 +387,7 @@
   (markdown-command "pandoc"))
 
 (use-package visual-fill-column
+  :defer t
   :custom
   (visual-fill-column-width 90)
   (visual-fill-column-center-text t))
@@ -344,18 +398,23 @@
   (avy-jump "[][(){}\"]"))
 
 (use-package avy
-  :init
+  :config
   (avy-setup-default)
   :bind
-  (("s-a" . 'avy-goto-char-timer)
+  (("s-a" . avy-goto-char-timer)
    ("s-s" . my/avy-goto-delimiter))
   :custom
   (avy-timeout-seconds 0.8))
 
 ;; Helpful
 (use-package helpful
-  :commands (helpful-at-point helpful-callable helpful-variable
-                             helpful-key helpful-command))
+  :commands (helpful-at-point)
+  :bind
+  (([remap describe-function] . helpful-callable)
+   ([remap describe-variable] . helpful-variable)
+   ([remap describe-key]      . helpful-key)
+   ([remap describe-command]  . helpful-command)
+   ("C-h C-d"                 . helpful-at-point)))
 
 ;; Can allow editing grep results in collected buffer
 (use-package grep
@@ -366,91 +425,31 @@
 
 ;;;; Keybinds
 
-;; http://xahlee.info/emacs/emacs/emacs_keybinding_list.html
-(defun remove-alt-default-bindings ()
-  (let ((alt-keys
-         '("A-SPC" "A-!" "A-$" "A-+" "A--" "A-<" "A->" "A-?" "A-C" "A-E"
-           "A-L" "A-P" "A-R" "A-S" "A-T" "A-Y" "A-[" "A-]" "A-c" "A-m"
-           "A-o" "A-u" "A-x" "A-{" "A-|" "A-}")))
-    (dolist (key-str alt-keys)
-      (let ((key (condition-case nil (kbd key-str) (error nil))))
-        (when key
-          (when (commandp (lookup-key (current-global-map) key))
-            (global-unset-key key))
-          (when (boundp 'key-translation-map)
-            (define-key key-translation-map key nil))
-          (when (boundp 'function-key-map)
-            (define-key function-key-map key nil))
-          (when (boundp 'local-function-key-map)
-            (define-key local-function-key-map key nil))
-          (when (boundp 'input-decode-map)
-            (define-key input-decode-map key nil)))))
-    (message "Remove Default Alt Bindings: %d" (length alt-keys))))
-
-;; macOS input
-(when (eq system-type 'darwin)
-  (setq ns-right-option-modifier 'super
-        ns-right-control-modifier 'alt)
-  (remove-alt-default-bindings))
 
 ;; Great Smartparens guide: 
 ;; https://ebzzry.com/en/emacs-pairs/
 (use-package smartparens
   :preface
-  (defun my/sp-wrap-double-quote ()
-    "Wrap using Smartparens double quotes."
-    (interactive)
+  (declare-function sp-wrap-with-pair "smartparens")
+
+  (defun my/sp-wrap-double-quote (&optional _arg)
+    "Wrap the active region or sexp in double quotes."
+    (interactive "P")
     (require 'smartparens-config)
     (sp-wrap-with-pair "\""))
 
-  (defvar my/sp-wrap-menu-items
-    '((?s "square" sp-wrap-square)
-      (?c "curly" sp-wrap-curly)
-      (?r "round" sp-wrap-round)
-      (?g "string" my/sp-wrap-double-quote))
-    "Single-key Smartparens wrapping menu entries.")
-
-  (defun my/sp-wrap-menu--render ()
-    "Render the wrapping choices for the selected window."
-    (let* ((cell-width 25)
-           (columns (max 1 (min 5 (/ (window-body-width) cell-width)))))
-      (string-trim-right
-       (mapconcat
-        #'identity
-        (cl-loop
-         for (key label _) in my/sp-wrap-menu-items
-         for index from 0
-         collect
-         (concat
-          (propertize (format "%-8s" (char-to-string key))
-                      'face 'font-lock-constant-face)
-          (propertize " → " 'face 'font-lock-comment-face)
-          (propertize (format "%-13s" label)
-                      'face 'font-lock-function-name-face)
-          (if (= (1- columns) (mod index columns)) "\n" " ")))
-        ""))))
-
-  (defun my/sp-wrap-menu--read ()
-    "Read one wrapping key.  C-g cancels."
-    (read-char-choice
-     (concat (my/sp-wrap-menu--render) "\nWrap with: ")
-     (mapcar #'car my/sp-wrap-menu-items)))
-
-  (defun my/sp-wrap-menu (&optional arg)
-    "Wrap the active region or sexp, passing prefix ARG to Smartparens."
-    (interactive "P")
-    (require 'smartparens-config)
-    (let* ((key (my/sp-wrap-menu--read))
-           (command (nth 2 (assq key my/sp-wrap-menu-items))))
-      (unless (commandp command)
-        (user-error "No Smartparens wrapper for %c" key))
-      (let ((current-prefix-arg arg))
-        (call-interactively command))))
+  (defvar-keymap my/sp-wrap-map
+    :doc "Wrap active region or sexp with Smartparens."
+    :prefix t
+    "s" #'sp-wrap-square
+    "c" #'sp-wrap-curly
+    "r" #'sp-wrap-round
+    "g" #'my/sp-wrap-double-quote)
   :hook
   ((prog-mode . smartparens-mode)
    (text-mode . smartparens-mode))
   :bind
-  (("C-c w" . my/sp-wrap-menu)
+  (("C-c w" . my/sp-wrap-map)
    ;; Traversal
    ("A-l" . sp-forward-sexp)
    ("A-k" . sp-backward-sexp)
@@ -462,8 +461,6 @@
    ("A-p" . sp-up-sexp)
    ("A-n" . sp-previous-sexp)
    ("A-m" . sp-next-sexp)
-   ;("A-" . sp-up-sexp)
-   ;("A-" . sp-backward-up-sexp)
    ;; Mutation
    ("A-r" . sp-splice-sexp)
    ("A-e" . sp-unwrap-sexp)
@@ -547,6 +544,15 @@ Each binding is (KEY COMMAND) or (KEY :prefix TITLE)."
       ("q" eglot-shutdown)
       ("a" eglot-code-actions)
       ("r" eglot-rename)
+      ("f" eglot-format-buffer)
+      ("d" consult-flymake)
+      ("D" flymake-show-project-diagnostics))
+    
+    (my/defleader-prefix "eglot"
+      ("s" eglot)
+      ("q" eglot-shutdown)
+      ("a" eglot-code-actions)
+      ("r" eglot-rename)
       ("f" eglot-format-buffer))
 
     (my/defleader-prefix "cider"
@@ -597,11 +603,21 @@ Each binding is (KEY COMMAND) or (KEY :prefix TITLE)."
       ("f" cider-format-buffer)
       )
 
+    (my/defleader-prefix "hunks"
+      ("n" diff-hl-next-hunk)
+      ("p" diff-hl-previous-hunk)
+      ("h" diff-hl-show-hunk)
+      ("r" diff-hl-revert-hunk)
+      ("u" diff-hl-update))
+
     (my/defleader-prefix "dev"
       ("i" consult-imenu)
       ("o" consult-outline)
-      ("j" majutsu-diff-dwim)
+      ("j" majutsu)
       ("J" majutsu-log)
+      ("d" difftastic-magit-diff-buffer-file)
+      ("B" difftastic-buffers)
+      ("h" :prefix "hunks")
       ("e" :prefix "eglot")
       ("c" :prefix "cider"))
 
@@ -637,9 +653,11 @@ Each binding is (KEY COMMAND) or (KEY :prefix TITLE)."
       ("f" consult-buffer-other-frame))
 
     (my/defleader-prefix "tools"
-      ("t" ghostel)
+      ("t" consult-ghostel)
       ("p" ghostel-project-new)
-      ("a" ghostel-project))
+      ("a" consult-ghostel-project)
+      ("s" consult-ghostel-status)
+      ("n" ghostel-status-next))
 
     (my/defleader-prefix "project"
       ("p" project-switch-project)
@@ -676,7 +694,7 @@ Each binding is (KEY COMMAND) or (KEY :prefix TITLE)."
      (cons "s" (my/leader-prefix "search"))
      (cons "n" (my/leader-prefix "narrow"))
      (cons "?" (my/leader-prefix "help"))
-          
+     
      ;; Use SPC (0-9) for digit arguments.
      '("1" . meow-digit-argument)
      '("2" . meow-digit-argument)
@@ -754,7 +772,7 @@ Each binding is (KEY COMMAND) or (KEY :prefix TITLE)."
      '("r" . meow-change)
      '("R" . meow-replace)
      '("/" . meow-last-buffer)
-     '("s" . my/sp-wrap-menu)
+     '("s" . my/sp-wrap-map)
      '("v" . meow-kill)
      '("u" . meow-undo)
      '("w" . meow-mark-word)
@@ -782,14 +800,21 @@ Each binding is (KEY COMMAND) or (KEY :prefix TITLE)."
   (global-hl-line-mode 1)
   (column-number-mode 1)
   (line-number-mode 1)
-  (show-paren-mode 1)
   (delete-selection-mode 1)
   :custom
-  (show-paren-delay 0.0)
   (line-spacing 1)
   (x-underline-at-descent-line nil)
   (indicate-buffer-boundaries 'left)
   (display-line-numbers-width 3))
+
+(use-package paren
+  :ensure nil
+  :custom
+  (show-paren-delay 0.0)
+  ;; Alternatives: 'child-frame (GUI popup) or t (echo area)
+  (show-paren-context-when-offscreen 'overlay)
+  :init
+  (show-paren-mode 1))
 
 (use-package spacious-padding
   :custom
@@ -836,10 +861,9 @@ Each binding is (KEY COMMAND) or (KEY :prefix TITLE)."
   (setq dashboard-set-heading-icons t)
   (setq dashboard-set-file-icons t)
   (add-hook 'server-after-make-frame-hook 'dashboard-open)
-  (setq initial-buffer-choice 'dashboard-open)
+  (lambda () (get-buffer-create dashboard-buffer-name))
   (add-hook 'elpaca-after-init-hook #'dashboard-insert-startupify-lists)
-  (add-hook 'elpaca-after-init-hook #'dashboard-initialize)
-  (dashboard-setup-startup-hook))
+  (add-hook 'elpaca-after-init-hook #'dashboard-initialize))
 
 ;;;; Themes
 
@@ -893,6 +917,7 @@ Each binding is (KEY COMMAND) or (KEY :prefix TITLE)."
   (delete-by-moving-to-trash t))
 
 (use-package consult-dir
+  :after vertico
   :bind (("C-x C-d" . consult-dir)
 	 :map vertico-map
          ("C-x C-d" . consult-dir)
@@ -951,13 +976,41 @@ Each binding is (KEY COMMAND) or (KEY :prefix TITLE)."
   :custom
   (project-vc-extra-root-markers '(".project")))
 
+(use-package isearch
+  :ensure nil
+  :custom
+  (isearch-lazy-count t)
+  (lazy-count-prefix-format "(%s/%s) ")
+  (lazy-count-suffix-format nil))
+
 (use-package ediff
   :ensure nil
   :custom
   (ediff-window-setup-function 'ediff-setup-windows-plain))  ; Ediff uses the existing frame
 
 (use-package difftastic
-  :defer t)
+  :commands (difftastic-buffers
+             difftastic-files
+             difftastic-magit-diff
+             difftastic-magit-show
+             difftastic-magit-diff-buffer-file))
+
+(use-package difftastic-bindings
+  :ensure nil
+  :after magit
+  :config
+  (difftastic-bindings-mode 1))
+
+(use-package flymake
+  :ensure nil
+  :bind
+  (:map flymake-mode-map
+   ("M-n" . flymake-goto-next-error)
+   ("M-p" . flymake-goto-prev-error))
+  :custom
+  (flymake-no-changes-timeout 0.5)
+  ;; Emacs 30/31 inline diagnostics; set to nil if you prefer only the fringe/echo area.
+  (flymake-show-diagnostics-at-end-of-line 'short))
 
 (use-package prog-mode
   :ensure nil
@@ -998,6 +1051,7 @@ Each binding is (KEY COMMAND) or (KEY :prefix TITLE)."
   (load-prefer-newer t) ;; Prevents stale elisp bytecode
   ;; UI tweaks
   (switch-to-buffer-obey-display-actions t) ; Make switching buffers more consistent
+  (kill-buffer-quit-windows t)
   (show-trailing-whitespace nil))
 
 ;;;; TODO
@@ -1009,5 +1063,3 @@ Each binding is (KEY COMMAND) or (KEY :prefix TITLE)."
 ;; Magit-Delta
 
 ;; Diff-hl
-
-;; Anzu

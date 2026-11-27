@@ -1,11 +1,3 @@
-function ec
-    /Applications/Macports/Emacs.app/Contents/MacOS/bin/emacsclient -e '(+ 1 0)' &>/dev/null
-    if test $status -ne 0
-        /Applications/Macports/Emacs.app/Contents/MacOS/Emacs --daemon
-    end
-    /Applications/Macports/Emacs.app/Contents/MacOS/bin/emacsclient -c -n -e '(select-frame-set-input-focus (selected-frame))' $argv
-end
-
 alias dotfiles='/usr/bin/git --git-dir=$HOME/.dotfiles/ --work-tree=$HOME'
 
 fish_add_path --path --prepend --move \
@@ -13,6 +5,21 @@ fish_add_path --path --prepend --move \
     /opt/local/bin \
     /opt/local/sbin \
     /Applications/Obsidian.app/Contents/MacOS
+
+function ec --description "Open a file in a new Emacs frame"
+    set -l client /opt/local/bin/emacsclient
+    if not $client -e 't' &>/dev/null
+        /Applications/Macports/Emacs.app/Contents/MacOS/Emacs --daemon
+    end
+
+    if test (count $argv) -eq 0
+        $client -n -e "(select-frame-set-input-focus (make-frame '((window-system . ns))))" >/dev/null
+    else
+        set -l file (path resolve -- $argv[1])
+        set -l escaped (string replace -a '\\' '\\\\' -- $file | string replace -a '"' '\\"')
+        $client -n -e "(progn (select-frame-set-input-focus (make-frame '((window-system . ns)))) (find-file \"$escaped\"))" >/dev/null
+    end
+end
 
 # Added by Antigravity CLI installer
 set -gx PATH "/Users/dan/.local/bin" $PATH

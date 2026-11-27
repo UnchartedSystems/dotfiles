@@ -160,7 +160,7 @@
   (completion-category-defaults nil)
   (completion-category-overrides
    '((file (styles basic partial-completion))
-     (eglot (styles orderless)))))
+     (eglot-capf (styles orderless)))))
 
 ;; https://kristofferbalintona.me/posts/202203130102/
 ;; https://www.youtube.com/watch?v=Vx0bSKF4y78&t=768s
@@ -271,7 +271,7 @@
 
 (defun my/ghostel-setup ()
   "Disable Meow and `global-hl-line-mode' locally inside Ghostel buffers."
-  (when (bound-and-true-p meow-mode)
+  (when (fboundp 'meow-mode)
     (meow-mode -1))
   (setq-local global-hl-line-mode nil))
 
@@ -410,7 +410,12 @@
   (markdown-header-scaling t)
   (markdown-fontify-code-blocks-natively t)
   (markdown-max-image-size '(600 . 400))
-  (markdown-command "pandoc"))
+  (markdown-command
+   (or (executable-find "pandoc")
+       (executable-find "markdown_py-3.14")
+       (and (file-executable-p "/opt/local/bin/markdown_py-3.14")
+            "/opt/local/bin/markdown_py-3.14")
+       "markdown")))
 
 (use-package visual-fill-column
   :defer t
@@ -447,6 +452,11 @@
 
 (use-package treesit
   :ensure nil
+  :init
+  ;; MacPorts CLI Emacs does not search `/opt/local/lib' by default, unlike `Emacs.app'.
+  (when (and (eq system-type 'darwin)
+             (file-directory-p "/opt/local/lib"))
+    (add-to-list 'treesit-extra-load-path "/opt/local/lib"))
   :custom
   ;; Pick only the non-Lisp modes you actually edit:
   (treesit-enabled-modes
@@ -481,11 +491,17 @@ With prefix argument FORCE, bypass the guard without adding a parser."
       (symex-mode-interface)
     (user-error "Symex is not configured for %s (use C-u to force)" major-mode)))
 
+(defun my/hide-minor-mode-lighter (mode)
+  "Hide MODE's lighter in the mode line."
+  (when-let* ((entry (assq mode minor-mode-alist)))
+    (setcdr entry (list ""))))
+
 (use-package symex-core
   :ensure (:host github :repo "drym-org/symex.el"
            :files ("symex-core/symex*.el"))
   :config
-  (add-to-list 'symex-lisp-modes 'janet-mode))
+  (add-to-list 'symex-lisp-modes 'janet-mode)
+  (my/hide-minor-mode-lighter 'symex-core-mode))
 
 (use-package symex
   :after symex-core
@@ -500,6 +516,8 @@ With prefix argument FORCE, bypass the guard without adding a parser."
   ("A-;" . my/symex-enter)
   :config
   (symex-mode 1)
+  (my/hide-minor-mode-lighter 'symex-mode)
+  (my/hide-minor-mode-lighter 'lithium-mode)
   ;; Prevent unbound printable keys from inserting text while Meow is paused.
   (keymap-set symex-editing-mode-map "<remap> <self-insert-command>" #'ignore))
 
@@ -510,6 +528,7 @@ With prefix argument FORCE, bypass the guard without adding a parser."
            :files ("symex-ide/symex*.el"))
   :config
   (symex-ide-mode 1)
+  (my/hide-minor-mode-lighter 'symex-ide-mode)
   ;; Preserve global `s-;' (`embark-act'); `e' already runs `symex-evaluate'.
   (keymap-unset symex-editing-mode-map "s-;" t))
 
@@ -538,8 +557,9 @@ With prefix argument FORCE, bypass the guard without adding a parser."
   "Pause Meow while `symex-editing-mode' is active."
   (if (bound-and-true-p meow-mode)
       (progn
-        (setq my/symex--prior-meow-state
-              (if (bound-and-true-p meow-motion-mode) 'motion 'normal))
+        (let ((state (meow--current-state)))
+          (setq my/symex--prior-meow-state
+                (if (memq state '(normal insert motion)) state 'normal)))
         (meow-mode -1)
         (meow-update-display))
     (setq my/symex--prior-meow-state nil)))
@@ -553,9 +573,9 @@ With prefix argument FORCE, bypass the guard without adding a parser."
     ;; `(meow-mode 1)' already enables the buffer's default state, and
     ;; re-invoking an active Meow state mode causes it to disable itself.
     (meow--switch-state
-     (cond ((memq this-command my/symex-insert-commands) 'insert)
-           ((eq prior 'motion) 'motion)
-           (t 'normal)))))
+     (if (memq this-command my/symex-insert-commands)
+         'insert
+       prior))))
 
 (with-eval-after-load 'symex
   (add-hook 'symex-editing-mode-post-entry-hook #'my/symex-on-enter)
@@ -786,6 +806,7 @@ With prefix argument FORCE, bypass the guard without adding a parser."
 (defvar-keymap my/leader-buffers-map
   :prefix 'my/leader-buffers-map
   "b" #'consult-buffer
+  "h" #'my-home
   "X" #'kill-buffer
   "R" #'revert-buffer
   "s" #'scratch-buffer
@@ -818,6 +839,7 @@ With prefix argument FORCE, bypass the guard without adding a parser."
 
 (defvar-keymap my/leader-project-map
   :prefix 'my/leader-project-map
+  "h" #'my-home
   "p" #'project-switch-project
   "f" #'project-find-file
   "d" #'project-dired
@@ -993,29 +1015,33 @@ With prefix argument FORCE, bypass the guard without adding a parser."
   ;; don't muck with special buffers
   (uniquify-ignore-buffers-re "^\\*"))
 
-;; Customize later: https://github.com/emacs-dashboard/emacs-dashboard
-(defun my/dashboard-init ()
-  "Populate and display `*dashboard*' when Emacs starts with no file args."
-  (when (< (length command-line-args) 2)
-    (dashboard-insert-startupify-lists)
-    (dashboard-initialize)))
+;; Mission Control home buffer (`lisp/my-home.el')
+(add-to-list 'load-path (expand-file-name "lisp" user-emacs-directory))
 
-(use-package dashboard
-  :after nerd-icons
-  :demand t
-  :custom
-  (dashboard-projects-backend 'project-el)
-  (dashboard-items '((projects  . 6)
-                     (registers . 6)
-                     (recents   . 15)
-                     (bookmarks . 15)))
-  (dashboard-display-icons-p t)
-  (dashboard-icon-type 'nerd-icons)
-  (dashboard-set-heading-icons t)
-  (dashboard-set-file-icons t)
+(defvar my/home--startup-done nil
+  "Non-nil once `emacs-startup-hook' has finished processing CLI args.")
+
+(defun my/home-maybe-open ()
+  "Display `*home*' once startup and Elpaca finish, if no file was opened."
+  (when (and my/home--startup-done
+             (bound-and-true-p elpaca-after-init-time)
+             (not noninteractive)
+             (string= (buffer-name (window-buffer)) "*scratch*")
+             (locate-library "magit-section")
+             (require 'my-home nil t))
+    (my-home)))
+
+(defun my/home-on-startup ()
+  "Record that Emacs startup finished and open `*home*' if Elpaca is ready."
+  (setq my/home--startup-done t)
+  (my/home-maybe-open))
+
+(use-package my-home
+  :ensure nil
+  :commands (my-home my-home-open my-home-refresh)
   :init
-  (setq initial-buffer-choice #'dashboard-open)
-  (add-hook 'elpaca-after-init-hook #'my/dashboard-init t))
+  (add-hook 'emacs-startup-hook #'my/home-on-startup)
+  (add-hook 'elpaca-after-init-hook #'my/home-maybe-open t))
 
 ;;;; Windowing
 

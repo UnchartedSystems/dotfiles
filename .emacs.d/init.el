@@ -799,7 +799,7 @@ With prefix argument FORCE, bypass the guard without adding a parser."
   "r" #'consult-recent-file
   "c" #'cape-file
   "R" #'rename-visited-file
-  "D" #'dired-jump
+  "d" #'dired-jump
   "X" #'delete-file
   "s" #'save-buffer)
 
@@ -1089,7 +1089,11 @@ With prefix argument FORCE, bypass the guard without adding a parser."
   :ensure nil
   :defer t
   :custom
+  (dired-listing-switches
+   "-l --almost-all --human-readable --group-directories-first --no-group")
   (dired-kill-when-opening-new-dired-buffer t)
+  (dired-auto-revert-buffer t)
+  (dired-dwim-target t)
   (dired-vc-rename-file t))
 
 ;; No separate nerd-icons-dired declaration: Dirvish renders the icons.
@@ -1097,8 +1101,36 @@ With prefix argument FORCE, bypass the guard without adding a parser."
   :after nerd-icons
   :demand t
   :custom
+  (dirvish-default-layout nil)
+  (dirvish-reuse-session nil)
+  (dirvish-large-directory-threshold 20000)
+  (dirvish-magick-program "convert")
+  (dirvish-preview-dispatchers
+   '(video image gif audio archive font pdf))
   (dirvish-attributes
    '(vc-state subtree-state nerd-icons collapse file-time file-size))
+  (dirvish-mode-line-format
+   '(:left (sort symlink) :right (omit yank index)))
+  :bind
+  (:map dirvish-mode-map
+   ;; Navigation (pairs with Meow motion's j/k)
+   ("h"         . dired-up-directory)
+   ("l"         . dired-find-file)
+   ("TAB"       . dirvish-subtree-toggle)
+   ("<backtab>" . dirvish-subtree-remove)
+   ;; File creation, search & preview layout
+   ("."         . dired-create-empty-file)
+   ("/"         . dirvish-narrow)
+   ("F"         . dirvish-fd)
+   ("V"         . dirvish-layout-toggle)
+   ("M-l"       . dirvish-layout-switch)
+   ;; Discoverable Transient menus
+   ("?"         . dirvish-dispatch)
+   ("a"         . dirvish-setup-menu)
+   ("s"         . dirvish-quicksort)
+   ("*"         . dirvish-mark-menu)
+   ("y"         . dirvish-yank-menu)
+   ("w"         . dirvish-file-info-menu))
   :config
   (dirvish-override-dired-mode 1))
 
@@ -1108,7 +1140,15 @@ With prefix argument FORCE, bypass the guard without adding a parser."
   :ensure nil
   :defer t
   :custom
-  (project-vc-extra-root-markers '(".project")))
+  (project-vc-extra-root-markers '(".project"))
+  :config
+  (keymap-set project-prefix-map "d" #'project-dired)
+  (setq project-switch-commands
+        (mapcar (lambda (entry)
+                  (if (eq (car entry) 'project-find-dir)
+                      '(project-dired "Dirvish" ?d)
+                    entry))
+                project-switch-commands)))
 
 (use-package isearch
   :ensure nil

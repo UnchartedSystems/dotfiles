@@ -105,7 +105,9 @@
   (vertico-cycle t)
   :config
   (vertico-multiform-mode)
-  (add-to-list 'vertico-multiform-categories '(embark-keybinding grid)))
+  (add-to-list 'vertico-multiform-categories '(embark-keybinding grid))
+  (add-to-list 'vertico-multiform-categories
+               '(jinx grid (vertico-grid-annotate . 20))))
 
 ;; Persist history over Emacs restarts. Vertico sorts by history position.
 (use-package savehist
@@ -422,6 +424,15 @@
   :custom
   (visual-fill-column-width 90)
   (visual-fill-column-center-text t))
+
+(use-package jinx
+  :hook (markdown-mode . jinx-mode)
+  :bind
+  (:map jinx-mode-map
+   ([remap ispell-word] . jinx-correct)
+   ("C-M-$"             . jinx-languages)
+   ("M-n"               . jinx-next)
+   ("M-p"               . jinx-previous)))
 
 ;; Avy
 (defun my/avy-goto-delimiter ()

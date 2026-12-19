@@ -2,7 +2,7 @@
   "agentMode": "",
   "editor": "emacs",
   "enableTerminalSandbox": true,
-  "model": "Gemini 4 Neon (High)",
+  "model": "Gemini 4 Neon (XHigh)",
   "notifications": true,
   "permissions": {
     "allow": [
@@ -32,6 +32,7 @@
   "trustedWorkspaces": [
     "/Users/dan/code/torosalto",
     "/Users/dan/code/letterknot",
-    "/Users/dan/.emacs.d"
+    "/Users/dan/.emacs.d",
+    "/Users/dan/code/actuate"
   ]
 }

@@ -25,6 +25,33 @@
 ;; Example Elpaca early-init.el -*- lexical-binding: t; -*-
 (setq package-enable-at-startup nil)
 
+;; Temporarily raise GC threshold and inhibit file-name handlers during startup.
+(defvar my/default-file-name-handler-alist file-name-handler-alist)
+(setq gc-cons-threshold most-positive-fixnum
+      gc-cons-percentage 0.6
+      file-name-handler-alist nil)
+
+;; Restore `file-name-handler-alist' before `my/home-on-startup' (which uses
+;; `file-remote-p'), and restore GC settings once startup completes.
+(add-hook 'emacs-startup-hook
+          (lambda ()
+            (setq file-name-handler-alist
+                  (delete-dups (append file-name-handler-alist
+                                       my/default-file-name-handler-alist))))
+          -90)
+
+(add-hook 'emacs-startup-hook
+          (lambda ()
+            (setq gc-cons-threshold (* 32 1024 1024)
+                  gc-cons-percentage 0.1))
+          99)
+
+;; Disable frame chrome before initial GUI frame creation to avoid resize churn.
+(push '(tool-bar-lines . 0) default-frame-alist)
+(push '(menu-bar-lines . 0) default-frame-alist)
+(setq tool-bar-mode nil
+      menu-bar-mode nil)
+
 ;; Resizing the Emacs frame can be a terribly expensive part of changing the
 ;; font. By inhibiting this, we easily halve startup times with fonts that are
 ;; larger than the system default.

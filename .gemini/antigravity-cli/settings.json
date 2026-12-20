@@ -2,7 +2,7 @@
   "agentMode": "",
   "editor": "emacs",
   "enableTerminalSandbox": true,
-  "model": "Gemini 4 Neon (XHigh)",
+  "model": "Gemini Neon (High)",
   "notifications": true,
   "permissions": {
     "allow": [
@@ -28,6 +28,7 @@
     ]
   },
   "showFeedbackSurvey": false,
+  "showThinking": true,
   "toolPermission": "proceed-in-sandbox",
   "trustedWorkspaces": [
     "/Users/dan/code/torosalto",

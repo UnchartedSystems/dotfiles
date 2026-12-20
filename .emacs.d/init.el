@@ -75,7 +75,6 @@
 
 (use-package exec-path-from-shell
   :if (eq system-type 'darwin)
-  :ensure (:wait t)
   :demand t
   :custom
   (exec-path-from-shell-shell-name my/fish-shell)
@@ -117,7 +116,17 @@
   :init
   (savehist-mode 1))
 
+(defun my/enable-corfu-once ()
+  "Enable Corfu global modes on first file, insert mode, or minibuffer."
+  (remove-hook 'meow-insert-enter-hook #'my/enable-corfu-once)
+  (remove-hook 'find-file-hook #'my/enable-corfu-once)
+  (remove-hook 'minibuffer-setup-hook #'my/enable-corfu-once)
+  (global-corfu-mode 1)
+  (corfu-history-mode 1)
+  (corfu-popupinfo-mode 1))
+
 (use-package corfu
+  :defer t
   :custom
   (corfu-cycle t)
   (corfu-popupinfo-delay '(0.5 . 0.2))
@@ -130,9 +139,9 @@
   (meow-insert-exit . corfu-quit)
   :init
   (setq tab-always-indent 'complete)
-  (global-corfu-mode 1)
-  (corfu-history-mode 1)
-  (corfu-popupinfo-mode 1)
+  (add-hook 'meow-insert-enter-hook #'my/enable-corfu-once)
+  (add-hook 'find-file-hook #'my/enable-corfu-once)
+  (add-hook 'minibuffer-setup-hook #'my/enable-corfu-once)
   (with-eval-after-load 'corfu-popupinfo
     (keymap-set corfu-popupinfo-map "M-d" #'corfu-popupinfo-toggle)
     (keymap-set corfu-popupinfo-map "M-p" #'corfu-popupinfo-scroll-down)
@@ -149,6 +158,7 @@
   :demand t
   :custom
   (recentf-max-saved-items 200)
+  (recentf-auto-cleanup 'never)
   :config
   (add-to-list 'recentf-exclude
                (recentf-expand-file-name no-littering-var-directory))
@@ -167,7 +177,6 @@
 ;; https://kristofferbalintona.me/posts/202203130102/
 ;; https://www.youtube.com/watch?v=Vx0bSKF4y78&t=768s
 (use-package cape
-  :demand t
   :bind ("C-c c" . cape-prefix-map)
   :init
   (add-hook 'completion-at-point-functions #'cape-file -10)
@@ -279,9 +288,7 @@
 
 (use-package ghostel
   :commands (ghostel ghostel-status-next)
-  :hook
-  ((elpaca-after-init . ghostel-status-indicator-mode)
-   (ghostel-mode . my/ghostel-setup))
+  :hook (ghostel-mode . my/ghostel-setup)
   :custom
   (ghostel-shell (if (eq system-type 'darwin)
                      my/fish-shell
@@ -292,7 +299,9 @@
   (:map ghostel-semi-char-mode-map
    ("s-v" . ghostel-yank)
    :map ghostel-char-mode-map
-   ("s-v" . ghostel-yank)))
+   ("s-v" . ghostel-yank))
+  :config
+  (ghostel-status-indicator-mode 1))
 
 (use-package ghostel-project
   :ensure nil
@@ -306,13 +315,18 @@
 (use-package consult-ghostel
   :ensure (:host github :repo "dakra/ghostel"
            :files ("extensions/consult-ghostel/consult-ghostel.el"))
-  :hook (elpaca-after-init . consult-ghostel-mode)
+  :commands (consult-ghostel consult-ghostel-project consult-ghostel-status)
   :bind (("C-x m" . consult-ghostel))
   :init
   (with-eval-after-load 'project
     (keymap-set project-prefix-map "m" #'consult-ghostel-project)
     (add-to-list 'project-switch-commands
-                 '(consult-ghostel-project "Ghostel") t)))
+                 '(consult-ghostel-project "Ghostel") t))
+  (with-eval-after-load 'ghostel
+    (with-eval-after-load 'consult
+      (require 'consult-ghostel)))
+  :config
+  (consult-ghostel-mode 1))
 
 ;; Clojure
 
@@ -377,10 +391,17 @@
                  buffer-file-name)
         (diff-hl-update)))))
 
+(defun my/enable-diff-hl-once ()
+  "Enable `global-diff-hl-mode' on the first visited file."
+  (remove-hook 'find-file-hook #'my/enable-diff-hl-once)
+  (global-diff-hl-mode 1))
+
 (use-package diff-hl
+  :defer t
+  :init
+  (add-hook 'find-file-hook #'my/enable-diff-hl-once)
   :hook
-  ((elpaca-after-init . global-diff-hl-mode)
-   (magit-post-refresh . diff-hl-magit-post-refresh)
+  ((magit-post-refresh . diff-hl-magit-post-refresh)
    (majutsu-refresh-buffer . my/diff-hl-refresh-visible-buffers))
   :custom
   (diff-hl-disable-on-remote t)
@@ -404,20 +425,64 @@
 (use-package glsl-mode
   :mode ("\\.glsl\\'" "\\.vert\\'" "\\.frag\\'"))
 
-;; Markdown
+;; Markdown & Project Notes
+(defun my/markdown-eglot-ensure ()
+  "Start Eglot (`marksman') for local Markdown files inside a project."
+  (when (and buffer-file-name
+             (not (file-remote-p buffer-file-name))
+             (executable-find "marksman")
+             (project-current))
+    (eglot-ensure)))
+
+(use-package eglot
+  :ensure nil
+  :hook (markdown-mode . my/markdown-eglot-ensure)
+  :custom
+  (eglot-autoshutdown t))
+
 (use-package markdown-mode
   :mode ("\\.md\\'" . gfm-mode)
   :hook (markdown-mode . visual-fill-column-mode)
   :custom
   (markdown-header-scaling t)
   (markdown-fontify-code-blocks-natively t)
+  (markdown-fontify-whole-heading-line t)
+  (markdown-hide-urls t)
+  (markdown-url-compose-char ?…)
+  (markdown-enable-wiki-links t)
+  (markdown-wiki-link-alias-first nil)
+  (markdown-wiki-link-search-type '(sub-directories))
+  (markdown-wiki-link-fontify-missing t)
   (markdown-max-image-size '(600 . 400))
-  (markdown-command
-   (or (executable-find "pandoc")
-       (executable-find "markdown_py-3.14")
-       (and (file-executable-p "/opt/local/bin/markdown_py-3.14")
-            "/opt/local/bin/markdown_py-3.14")
-       "markdown")))
+  :config
+  (setq markdown-command
+        (or (executable-find "pandoc")
+            (executable-find "markdown_py-3.14")
+            (and (file-executable-p "/opt/local/bin/markdown_py-3.14")
+                 "/opt/local/bin/markdown_py-3.14")
+            "markdown")))
+
+(use-package my-notes
+  :ensure nil
+  :load-path "lisp"
+  :commands (my-notes-find
+             my-notes-insert-link
+             my-notes-ripgrep
+             my-notes-backlinks
+             my-notes-setup)
+  :hook (markdown-mode . my-notes-setup)
+  :init
+  (with-eval-after-load 'project
+    (keymap-set project-prefix-map "n" #'my-notes-find)
+    (keymap-set project-prefix-map "N" #'my-notes-ripgrep)
+    (add-to-list 'project-switch-commands
+                 '(my-notes-find "Notes") t)
+    (add-to-list 'project-switch-commands
+                 '(my-notes-ripgrep "Search notes") t))
+  (with-eval-after-load 'consult
+    (consult-customize
+     my-notes-find my-notes-insert-link
+     :preview-key '(:debounce 0.25 any))))
 
 (use-package visual-fill-column
   :defer t
@@ -440,12 +505,11 @@
   (avy-jump "[][(){}\"]"))
 
 (use-package avy
-  :demand t
-  :config
-  (avy-setup-default)
   :bind
   (("s-a" . avy-goto-char-timer)
-   ("s-s" . my/avy-goto-delimiter))
+   ("s-s" . my/avy-goto-delimiter)
+   :map isearch-mode-map
+   ("C-'" . avy-isearch))
   :custom
   (avy-timeout-seconds 0.8))
 
@@ -487,10 +551,19 @@
 
 ;;;; Structural Editing
 
+(defvar my/symex-lisp-modes
+  '(fennel-mode arc-mode lisp-mode slime-repl-mode sly-mrepl-mode
+    clojure-mode clojurescript-mode clojurec-mode
+    scheme-mode racket-mode racket-repl-mode
+    lisp-interaction-mode emacs-lisp-mode inferior-emacs-lisp-mode
+    janet-mode)
+  "Fallback list of Lisp major modes supported by Symex before `symex-core' loads.")
+
 (defun my/symex-supported-p ()
   "Entry policy: allow Symex in configured Lisp modes or buffers with a parser.
 Note that an embedded Tree-sitter parser may cover only part of a buffer."
-  (or (derived-mode-p (bound-and-true-p symex-lisp-modes))
+  (or (derived-mode-p (or (bound-and-true-p symex-lisp-modes)
+                          my/symex-lisp-modes))
       (and (fboundp 'treesit-parser-list)
            (treesit-parser-list))))
 
@@ -499,8 +572,14 @@ Note that an embedded Tree-sitter parser may cover only part of a buffer."
 With prefix argument FORCE, bypass the guard without adding a parser."
   (interactive "P")
   (if (or force (my/symex-supported-p))
-      (symex-mode-interface)
+      (progn
+        (require 'symex)
+        (require 'symex-ide)
+        (symex-mode-interface))
     (user-error "Symex is not configured for %s (use C-u to force)" major-mode)))
+
+;; Uses Right-Control + `;' (preserves `s-;' for `embark-act').
+(keymap-global-set "A-;" #'my/symex-enter)
 
 (defun my/hide-minor-mode-lighter (mode)
   "Hide MODE's lighter in the mode line."
@@ -508,6 +587,7 @@ With prefix argument FORCE, bypass the guard without adding a parser."
     (setcdr entry (list ""))))
 
 (use-package symex-core
+  :defer t
   :ensure (:host github :repo "drym-org/symex.el"
            :files ("symex-core/symex*.el"))
   :config
@@ -515,16 +595,12 @@ With prefix argument FORCE, bypass the guard without adding a parser."
   (my/hide-minor-mode-lighter 'symex-core-mode))
 
 (use-package symex
-  :after symex-core
-  :demand t
+  :defer t
   :ensure (:host github :repo "drym-org/symex.el"
            :files ("symex/symex*.el" "symex/doc/*.texi" "symex/doc/figures"))
   :custom
   ;; Avoid setting `scroll-margin' > 0, which conflicts with `ultra-scroll'.
   (symex-refocus-p nil)
-  :bind
-  ;; Uses Right-Control + `;' (preserves `s-;' for `embark-act').
-  ("A-;" . my/symex-enter)
   :config
   (symex-mode 1)
   (my/hide-minor-mode-lighter 'symex-mode)
@@ -533,8 +609,7 @@ With prefix argument FORCE, bypass the guard without adding a parser."
   (keymap-set symex-editing-mode-map "<remap> <self-insert-command>" #'ignore))
 
 (use-package symex-ide
-  :after symex
-  :demand t
+  :defer t
   :ensure (:host github :repo "drym-org/symex.el"
            :files ("symex-ide/symex*.el"))
   :config
@@ -853,10 +928,25 @@ With prefix argument FORCE, bypass the guard without adding a parser."
   "h" #'my-home
   "p" #'project-switch-project
   "f" #'project-find-file
+  "n" #'my-notes-find
+  "N" #'my-notes-ripgrep
   "d" #'project-dired
   "j" #'majutsu
   "t" #'ghostel-project-new
   "b" #'consult-project-buffer)
+
+(defvar-keymap my/leader-notes-map
+  :prefix 'my/leader-notes-map
+  "f" #'my-notes-find
+  "s" #'my-notes-ripgrep
+  "l" #'my-notes-insert-link
+  "o" #'markdown-follow-thing-at-point
+  "b" #'my-notes-backlinks
+  "x" #'markdown-toggle-gfm-checkbox
+  "d" #'markdown-do
+  "u" #'markdown-toggle-url-hiding
+  "m" #'markdown-toggle-markup-hiding
+  "i" #'markdown-toggle-inline-images)
 
 (defvar-keymap my/leader-search-map
   :prefix 'my/leader-search-map
@@ -878,9 +968,43 @@ With prefix argument FORCE, bypass the guard without adding a parser."
   "h" #'helpful-at-point
   "k" #'embark-bindings)
 
+(defun my/meow-describe-keymap-format-narrow (orig-fn pairs &optional width)
+  "Fall back to 1 column when `meow--describe-keymap-format' is too narrow."
+  (let ((res (funcall orig-fn pairs width)))
+    (if (and pairs
+             (stringp res)
+             (> (length res) 0)
+             (eq (get-text-property 0 'face res) 'meow-keypad-cannot-display))
+        (let* ((fw (or width (frame-width)))
+               (key-w (seq-max (mapcar (lambda (it) (string-width (car it))) pairs)))
+               ;; 3 for " → ", 1 margin to avoid echo-area line wrap
+               (avail (- fw key-w 4)))
+          (if (<= avail 1)
+              res
+            (mapconcat
+             (lambda (it)
+               (let* ((key (car it))
+                      (def (cdr it))
+                      (pad (make-string (max 0 (- key-w (string-width key))) ?\s))
+                      (def (if (> (string-width def) avail)
+                               (truncate-string-to-width
+                                def avail nil nil
+                                (propertize "…" 'face (get-text-property 0 'face def)))
+                             def)))
+                 (format "%s%s%s%s"
+                         pad
+                         key
+                         (propertize " → " 'face 'font-lock-comment-face)
+                         def)))
+             pairs
+             "\n")))
+      res)))
+
 ;; https://github.com/meow-edit/meow/blob/master/COMMANDS.org
 (use-package meow
   :config
+  (advice-add #'meow--describe-keymap-format :around
+              #'my/meow-describe-keymap-format-narrow)
   (defun meow-setup ()
     (meow-leader-define-key
      '("a" . my/leader-active-buffer-map)
@@ -890,11 +1014,11 @@ With prefix argument FORCE, bypass the guard without adding a parser."
      '("w" . my/leader-windows-map)
      '("t" . my/leader-tools-map)
      '("p" . my/leader-project-map)
+     '("k" . my/leader-notes-map)
      '("s" . my/leader-search-map)
      '("n" . my/leader-narrow-map)
      '("?" . my/leader-help-map)
      '("j" . "H-j")
-     '("k" . "H-k")
      ;; Use SPC (0-9) for digit arguments.
      '("1" . meow-digit-argument)
      '("2" . meow-digit-argument)
@@ -998,6 +1122,23 @@ With prefix argument FORCE, bypass the guard without adding a parser."
   :init
   (show-paren-mode 1))
 
+(defun my/spacious-padding-on-frame (orig-fn frame)
+  "Apply `spacious-padding' parameters to FRAME using a GUI frame's faces."
+  (let ((face-frame (or (and (frame-live-p frame) (display-graphic-p frame) frame)
+                        (seq-find #'display-graphic-p (frame-list))
+                        (and (frame-live-p frame) frame))))
+    (if face-frame
+        (with-selected-frame face-frame
+          (funcall orig-fn frame))
+      (funcall orig-fn frame))))
+
+(defun my/spacious-padding-inherit-margin (&rest _)
+  "Keep `margin' inheriting `default' so daemon/client margins never turn black."
+  (let (custom--inhibit-theme-enable)
+    (custom-theme-set-faces
+     'spacious-padding
+     '(margin ((t :inherit default :background unspecified))))))
+
 (use-package spacious-padding
   :custom
   (spacious-padding-widths
@@ -1009,6 +1150,10 @@ With prefix argument FORCE, bypass the guard without adding a parser."
      :scroll-bar-width 0
      :fringe-width 8))
   :config
+  (advice-add #'spacious-padding-set-parameters-of-frame
+              :around #'my/spacious-padding-on-frame)
+  (advice-add #'spacious-padding-set-faces
+              :after #'my/spacious-padding-inherit-margin)
   (spacious-padding-mode 1))
 
 (use-package ultra-scroll
@@ -1058,8 +1203,10 @@ With prefix argument FORCE, bypass the guard without adding a parser."
 
 (use-package winner
   :ensure nil
+  :defer t
   :init
-  (winner-mode 1))
+  (add-hook 'emacs-startup-hook
+            (lambda () (run-with-idle-timer 0.5 nil #'winner-mode 1))))
 
 ;;;; Themes & Fonts
 
@@ -1087,10 +1234,16 @@ With prefix argument FORCE, bypass the guard without adding a parser."
 
 ;;;; Files & Directories
 
+(defun my/enable-autorevert-once ()
+  "Enable `global-auto-revert-mode' on the first visited file."
+  (remove-hook 'find-file-hook #'my/enable-autorevert-once)
+  (global-auto-revert-mode 1))
+
 (use-package autorevert
   :ensure nil
+  :defer t
   :init
-  (global-auto-revert-mode 1)
+  (add-hook 'find-file-hook #'my/enable-autorevert-once)
   :custom
   (auto-revert-avoid-polling t))
 
@@ -1102,15 +1255,65 @@ With prefix argument FORCE, bypass the guard without adding a parser."
   :custom
   (dired-listing-switches
    "-l --almost-all --human-readable --group-directories-first --no-group")
-  (dired-kill-when-opening-new-dired-buffer t)
+  ;; Keep prior Dired buffers alive mid-session so marks survive navigation for
+  ;; `dirvish-yank'/`dirvish-move'; Dirvish cleans them up on quit/file open.
+  (dired-kill-when-opening-new-dired-buffer nil)
   (dired-auto-revert-buffer t)
   (dired-dwim-target t)
-  (dired-vc-rename-file t))
+  (dired-vc-rename-file t)
+  (dired-create-destination-dirs 'ask)
+  (dired-recursive-copies 'always)
+  (dired-recursive-deletes 'top))
+
+(defun my/dirvish--marked-count ()
+  "Return total number of marked files across all live Dired buffers."
+  (let ((regexp (dired-marker-regexp))
+        (count 0))
+    (dolist (buf (buffer-list))
+      (when (buffer-live-p buf)
+        (with-current-buffer buf
+          (when (derived-mode-p 'dired-mode)
+            (save-excursion
+              (goto-char (point-min))
+              (while (re-search-forward regexp nil t)
+                (setq count (1+ count))))))))
+    count))
+
+(defun my/dirvish-unmark-all-buffers ()
+  "Remove all marks across every live Dired buffer."
+  (interactive)
+  (let ((regexp (dired-marker-regexp))
+        (cleared 0))
+    (dolist (buf (buffer-list))
+      (when (buffer-live-p buf)
+        (with-current-buffer buf
+          (when (derived-mode-p 'dired-mode)
+            (save-excursion
+              (goto-char (point-min))
+              (when (re-search-forward regexp nil t)
+                (dired-unmark-all-marks)
+                (setq cleared (1+ cleared))))))))
+    (force-mode-line-update t)
+    (if (zerop cleared)
+        (message "No marked files in any Dired buffer")
+      (message "Cleared marks in %d Dired buffer%s"
+               cleared (if (= cleared 1) "" "s")))))
+
+(defun my/dirvish-unmark-all (&optional all-buffers)
+  "Remove all marks in the current Dired buffer.
+With prefix argument ALL-BUFFERS (`C-u'), clear marks in all live Dired buffers."
+  (interactive "P")
+  (if all-buffers
+      (my/dirvish-unmark-all-buffers)
+    (dired-unmark-all-marks)
+    (force-mode-line-update t)))
 
 ;; No separate nerd-icons-dired declaration: Dirvish renders the icons.
 (use-package dirvish
-  :after nerd-icons
-  :demand t
+  :defer t
+  :init
+  (with-eval-after-load 'dired
+    (dirvish-override-dired-mode 1))
   :custom
   (dirvish-default-layout nil)
   (dirvish-reuse-session nil)
@@ -1120,8 +1323,87 @@ With prefix argument FORCE, bypass the guard without adding a parser."
    '(video image gif audio archive font pdf))
   (dirvish-attributes
    '(vc-state subtree-state nerd-icons collapse file-time file-size))
+  (dirvish-header-line-format
+   '(:left (path) :right (hints)))
   (dirvish-mode-line-format
    '(:left (sort symlink) :right (omit yank index)))
+  :config
+  (require 'transient)
+
+  (dirvish-define-mode-line hints
+    "Compact, responsive key hints in the Dirvish header line."
+    (let* ((dv (dirvish-curr))
+           (total-w (if (and dv (dv-curr-layout dv)) (frame-width) (window-width)))
+           (path-w (string-width (or (ignore-errors (dirvish-path-ml)) "")))
+           (avail (- total-w path-w 2))
+           (wdired-p (derived-mode-p 'wdired-mode))
+           (marked (unless wdired-p (my/dirvish--marked-count)))
+           (tiers
+            (cond
+             (wdired-p
+              (list (concat (propertize "WDired: " 'face 'font-lock-keyword-face)
+                            (propertize "C-c C-c commit · C-c C-k abort " 'face 'shadow))
+                    (propertize "C-c C-c save · C-c C-k abort " 'face 'shadow)))
+             ((> marked 0)
+              (let ((tag (propertize (format "%d marked: " marked) 'face 'dired-mark)))
+                (list (concat tag (propertize "y paste · M-U clear · . file · + dir · e edit · ? menu " 'face 'shadow))
+                      (concat tag (propertize "y paste · M-U clear · ? menu " 'face 'shadow))
+                      (concat tag (propertize "y · M-U · ? " 'face 'shadow))
+                      (propertize "? menu " 'face 'shadow))))
+             (t
+              (mapcar (lambda (s) (propertize s 'face 'shadow))
+                      '(". file · + dir · e edit · C copy · R move · D del · m mark · y paste · ? menu "
+                        ". + new · e edit · C/R/D · m mark · y paste · ? menu "
+                        "e edit · C/R/D · y paste · ? menu "
+                        "? menu ")))))
+           (chosen (or (seq-find (lambda (s) (<= (string-width s) avail)) tiers) "")))
+      chosen))
+
+  (defun my/dirvish--menu-heading ()
+    "Format the heading for `my/dirvish-menu', including staged mark count."
+    (let* ((dir (abbreviate-file-name (dired-current-directory)))
+           (count (my/dirvish--marked-count))
+           (note (when (> count 0)
+                   (format "%d %s marked across Dired buffers — ready for y (paste/move) or M-U (clear)"
+                           count (if (= count 1) "file" "files")))))
+      (dirvish--format-menu-heading (format "Dirvish — %s" dir) note)))
+
+  (transient-define-prefix my/dirvish-menu ()
+    "Unified Dired/Dirvish menu matching active buffer keybindings 1-to-1."
+    [:description my/dirvish--menu-heading
+     ["Files (CRUD)"
+      ("."   "New file"              dired-create-empty-file)
+      ("+"   "New folder"            dired-create-directory)
+      ("e"   "Edit names (WDired)"   wdired-change-to-wdired-mode)
+      ("C"   "Copy (DWIM)"           dired-do-copy)
+      ("R"   "Rename / move (DWIM)"  dired-do-rename)
+      ("D"   "Delete (Trash)"        dired-do-delete)
+      ("w"   "Copy name / path..."   dirvish-file-info-menu)]
+     ["Mark & Cross-Dir"
+      ("m"   "Mark"                  dired-mark :transient t)
+      ("u"   "Unmark"                dired-unmark :transient t)
+      ("U"   "Unmark all (C-u: all)" my/dirvish-unmark-all)
+      ("t"   "Toggle marks"          dired-toggle-marks :transient t)
+      ("y"   "Paste / move here..."  dirvish-yank-menu)
+      ("*"   "More mark cmds..."     dirvish-mark-menu)
+      ("M-U" "Clear all staged"      my/dirvish-unmark-all-buffers)]
+     ["Navigate & Filter"
+      ("h"   "Parent dir"            dired-up-directory)
+      ("l"   "Open / enter"          dired-find-file)
+      ("o"   "Open other window"     dired-find-file-other-window)
+      ("TAB" "Toggle folder tree"    dirvish-subtree-toggle)
+      ("/"   "Filter live"           dirvish-narrow)
+      ("F"   "Find files (fd)"       dirvish-fd)
+      ("g"   "Refresh"               revert-buffer)
+      ("q"   "Quit"                  dirvish-quit)]
+     ["View & Tools"
+      ("V"   "Toggle preview"        dirvish-layout-toggle)
+      ("s"   "Sort..."               dirvish-quicksort)
+      ("a"   "Display columns..."    dirvish-setup-menu)
+      ("("   "Hide details"          dired-hide-details-mode)
+      ("M-o" "Toggle hidden"         dired-omit-mode)
+      ("!"   "Shell command"         dired-do-shell-command)
+      ("&"   "Async shell cmd"       dired-do-async-shell-command)]])
   :bind
   (:map dirvish-mode-map
    ;; Navigation (pairs with Meow motion's j/k)
@@ -1129,21 +1411,23 @@ With prefix argument FORCE, bypass the guard without adding a parser."
    ("l"         . dired-find-file)
    ("TAB"       . dirvish-subtree-toggle)
    ("<backtab>" . dirvish-subtree-remove)
-   ;; File creation, search & preview layout
+   ;; File creation, inline edit, search & view
    ("."         . dired-create-empty-file)
+   ("e"         . wdired-change-to-wdired-mode)
+   ("U"         . my/dirvish-unmark-all)
+   ("M-U"       . my/dirvish-unmark-all-buffers)
    ("/"         . dirvish-narrow)
    ("F"         . dirvish-fd)
    ("V"         . dirvish-layout-toggle)
    ("M-l"       . dirvish-layout-switch)
+   ("M-o"       . dired-omit-mode)
    ;; Discoverable Transient menus
-   ("?"         . dirvish-dispatch)
+   ("?"         . my/dirvish-menu)
    ("a"         . dirvish-setup-menu)
    ("s"         . dirvish-quicksort)
    ("*"         . dirvish-mark-menu)
    ("y"         . dirvish-yank-menu)
-   ("w"         . dirvish-file-info-menu))
-  :config
-  (dirvish-override-dired-mode 1))
+   ("w"         . dirvish-file-info-menu)))
 
 ;;;; Emacs Core Packages
 
@@ -1201,8 +1485,6 @@ With prefix argument FORCE, bypass the guard without adding a parser."
   :init
   (setq use-short-answers t
         inhibit-startup-message t)
-  (tool-bar-mode -1)
-  (menu-bar-mode -1)
   (blink-cursor-mode -1)
   (tooltip-mode -1)
   (global-hl-line-mode 1)
@@ -1222,16 +1504,16 @@ With prefix argument FORCE, bypass the guard without adding a parser."
   (text-mode-ispell-word-completion nil)
   (sentence-end-double-space nil)
   (apropos-do-all t)
-  (load-prefer-newer t)
   (backup-by-copying t)
   (version-control t)
   (kept-new-versions 6)
   (delete-old-versions t)
   (delete-by-moving-to-trash t))
 
-(defun my/load-custom-file ()
-  "Load `custom-file' after packages and init configuration finish."
+(defun my/post-init-finalize ()
+  "Enable post-startup settings and load `custom-file'."
+  (setq load-prefer-newer t)
   (when (and custom-file (file-exists-p custom-file))
     (load custom-file 'noerror 'nomessage)))
 
-(add-hook 'elpaca-after-init-hook #'my/load-custom-file 90)
+(add-hook 'elpaca-after-init-hook #'my/post-init-finalize 90)

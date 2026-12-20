@@ -109,12 +109,9 @@
   (add-to-list 'vertico-multiform-categories '(embark-keybinding grid))
   (add-to-list 'vertico-multiform-categories
                '(jinx grid (vertico-grid-annotate . 20)))
-  ;; Use vertical layout with Marginalia descriptions for full keymap explorers,
-  ;; while keeping prefix help (`<prefix> C-h') in compact `grid' mode.
-  (dolist (cmd '(my/leader-bindings
-                 my/all-bindings
-                 embark-bindings
-                 embark-bindings-in-keymap))
+  ;; Use vertical layout with Marginalia descriptions for Embark's full-map
+  ;; explorers while keeping prefix help (`<prefix> C-h') in compact `grid' mode.
+  (dolist (cmd '(embark-bindings embark-bindings-in-keymap))
     (add-to-list 'vertico-multiform-commands (list cmd '(:not grid)))))
 
 ;; Persist history over Emacs restarts. Vertico sorts by history position.

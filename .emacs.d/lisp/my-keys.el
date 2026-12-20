@@ -12,6 +12,8 @@
 
 (require 'cl-lib)
 
+(defvar embark-transformer-alist)
+(defvar embark--prompter-history)
 (defvar corfu-map)
 (defvar corfu-popupinfo-map)
 (defvar dirvish-mode-map)
@@ -26,8 +28,8 @@
 (defvar symex-editing-mode-map)
 (defvar symex-ide-mode)
 
-(declare-function embark-bindings "embark" (global))
-(declare-function embark-bindings-in-keymap "embark" (keymap))
+(declare-function embark--formatted-bindings "embark" (keymap &optional nested))
+(declare-function embark--with-category "embark" (category candidates))
 (declare-function meow-leader-define-key "meow-helpers" (&rest keybinds))
 (declare-function meow-motion-define-key "meow-helpers" (&rest keybinds))
 (declare-function meow-normal-define-key "meow-helpers" (&rest keybinds))
@@ -35,17 +37,93 @@
 
 ;;;; Discovery & Editing Helpers
 
+(defun my/keys--command-doc (cmd)
+  "Return the first summary line of CMD's docstring without loading autoloads."
+  (when (and (symbolp cmd) (fboundp cmd))
+    (let* ((fn (ignore-errors (indirect-function cmd)))
+           (raw (when (or (not (autoloadp fn)) (nth 2 fn))
+                  (ignore-errors (documentation cmd t)))))
+      (when (and (stringp raw) (not (string-empty-p raw)))
+        (let ((clean (if (string-match "\\`\\(?:This function has .+ advice:.*\n\\)+" raw)
+                         (substring raw (match-end 0))
+                       raw)))
+          (car (split-string (string-trim-left clean) "\n" t)))))))
+
+(defun my/keys--format-candidates (keymap)
+  "Return completion alist for KEYMAP with searchable command descriptions.
+Each element has the form (DISPLAY-CANDIDATE . ITEM), where ITEM is the
+entry from `embark--formatted-bindings'.  Candidate strings carry the
+`embark-command' text property so `embark-act' continues to work."
+  (require 'embark)
+  (let* ((items (car (embark--formatted-bindings keymap)))
+         (key-w (cl-loop for item in items
+                         maximize (length (nth 4 item))))
+         (name-w (min 36 (max 16 (cl-loop for item in items
+                                          maximize (length (nth 1 item)))))))
+    (cl-loop for item in items
+             for (_formatted name cmd _key desc) = item
+             for doc = (my/keys--command-doc cmd)
+             for key-col = (propertize desc 'face 'embark-keybinding)
+             for key-pad = (make-string (max 1 (- key-w (length desc) -2)) ?\s)
+             for doc-part = (when doc
+                              (concat (make-string (max 2 (- name-w (length name) -2)) ?\s)
+                                      (propertize doc 'face 'completions-annotations)))
+             for cand = (propertize (concat key-col key-pad name (or doc-part ""))
+                                    'embark-command cmd)
+             collect (cons cand item))))
+
+(defun my/keys--search-keymap (keymap &optional prompt)
+  "Search and execute a command in KEYMAP by key, name, or description."
+  (require 'embark)
+  (let* ((candidates (my/keys--format-candidates keymap))
+         (choice (completing-read
+                  (or prompt "Command: ")
+                  (embark--with-category 'my-keybinding candidates)
+                  nil t nil 'embark--prompter-history)))
+    (pcase (assoc choice candidates)
+      (`(,_cand ,_formatted ,_name ,cmd ,key ,_desc)
+       (when (and (vectorp key) (> (length key) 0))
+         (setq last-command-event (aref key (1- (length key)))))
+       (call-interactively cmd)))))
+
+(with-eval-after-load 'embark
+  (add-to-list 'embark-transformer-alist
+               '(my-keybinding . embark--keybinding-command)))
+
 (defun my/leader-bindings ()
   "Search and execute commands in the Meow leader map (`mode-specific-map')."
   (interactive)
-  (require 'embark)
-  (embark-bindings-in-keymap mode-specific-map))
+  (my/keys--search-keymap mode-specific-map "Leader command (SPC): "))
+
+(defun my/local-bindings (&optional global)
+  "Search active local/minor-mode keybindings by key, name, or description.
+With prefix argument GLOBAL (`C-u'), include `global-map' as well."
+  (interactive "P")
+  (let ((all-maps (current-active-maps t)))
+    (my/keys--search-keymap
+     (make-composed-keymap (if global all-maps (remq global-map all-maps)))
+     (if global "All bindings: " "Local bindings: "))))
 
 (defun my/all-bindings ()
   "Search and execute all active keybindings, including `global-map'."
   (interactive)
-  (require 'embark)
-  (embark-bindings t))
+  (my/local-bindings t))
+
+(defun my/keymap-bindings (keymap-sym)
+  "Search and execute bindings in KEYMAP-SYM by key, name, or description."
+  (interactive
+   (list
+    (intern
+     (completing-read
+      "Keymap: "
+      (cl-loop for x being the symbols
+               when (and (boundp x) (keymapp (symbol-value x)))
+               collect (symbol-name x))
+      nil t nil 'variable-name-history
+      (let ((major-mode-map (concat (symbol-name major-mode) "-map")))
+        (when (intern-soft major-mode-map) major-mode-map))))))
+  (my/keys--search-keymap (symbol-value keymap-sym)
+                          (format "%s: " keymap-sym)))
 
 (defun my/open-keys-file ()
   "Open the central keybindings file `lisp/my-keys.el'."
@@ -302,10 +380,10 @@ Each entry has the form (KEY COMMAND LABEL [:replace OLD-COMMAND]).")
 (defvar-keymap my/leader-help-map
   :prefix 'my/leader-help-map
   "h" 'helpful-at-point
-  "k" 'embark-bindings            ; local/minor-mode bindings (C-u for global)
-  "K" 'my/all-bindings            ; all active + global bindings
-  "l" 'my/leader-bindings         ; flattened SPC / C-c leader tree
-  "m" 'embark-bindings-in-keymap  ; inspect any loaded keymap by name
+  "k" 'my/local-bindings           ; local/minor-mode bindings (C-u for global)
+  "K" 'my/all-bindings             ; all active + global bindings
+  "l" 'my/leader-bindings          ; flattened SPC / C-c leader tree
+  "m" 'my/keymap-bindings          ; inspect any loaded keymap by name
   "w" 'where-is
   "e" 'my/open-keys-file)
 

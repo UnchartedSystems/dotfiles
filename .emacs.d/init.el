@@ -65,6 +65,8 @@
     (add-to-list 'backup-directory-alist (cons tramp-file-name-regexp nil)))
   (setq custom-file (no-littering-expand-etc-file-name "custom.el")))
 
+(add-to-list 'load-path (expand-file-name "lisp" user-emacs-directory))
+
 (defvar my/fish-shell "/opt/local/bin/fish"
   "Fish executable used for macOS environment import and Ghostel.")
 
@@ -106,7 +108,14 @@
   (vertico-multiform-mode)
   (add-to-list 'vertico-multiform-categories '(embark-keybinding grid))
   (add-to-list 'vertico-multiform-categories
-               '(jinx grid (vertico-grid-annotate . 20))))
+               '(jinx grid (vertico-grid-annotate . 20)))
+  ;; Use vertical layout with Marginalia descriptions for full keymap explorers,
+  ;; while keeping prefix help (`<prefix> C-h') in compact `grid' mode.
+  (dolist (cmd '(my/leader-bindings
+                 my/all-bindings
+                 embark-bindings
+                 embark-bindings-in-keymap))
+    (add-to-list 'vertico-multiform-commands (list cmd '(:not grid)))))
 
 ;; Persist history over Emacs restarts. Vertico sorts by history position.
 (use-package savehist
@@ -130,22 +139,13 @@
   :custom
   (corfu-cycle t)
   (corfu-popupinfo-delay '(0.5 . 0.2))
-  :bind
-  (("A-SPC" . completion-at-point)
-   ("C-c SPC" . completion-at-point)
-   :map corfu-map
-   ("SPC" . corfu-insert-separator))
   :hook
   (meow-insert-exit . corfu-quit)
   :init
   (setq tab-always-indent 'complete)
   (add-hook 'meow-insert-enter-hook #'my/enable-corfu-once)
   (add-hook 'find-file-hook #'my/enable-corfu-once)
-  (add-hook 'minibuffer-setup-hook #'my/enable-corfu-once)
-  (with-eval-after-load 'corfu-popupinfo
-    (keymap-set corfu-popupinfo-map "M-d" #'corfu-popupinfo-toggle)
-    (keymap-set corfu-popupinfo-map "M-p" #'corfu-popupinfo-scroll-down)
-    (keymap-set corfu-popupinfo-map "M-n" #'corfu-popupinfo-scroll-up)))
+  (add-hook 'minibuffer-setup-hook #'my/enable-corfu-once))
 
 ;; Remembers cursor position in closed files
 (use-package saveplace
@@ -177,7 +177,7 @@
 ;; https://kristofferbalintona.me/posts/202203130102/
 ;; https://www.youtube.com/watch?v=Vx0bSKF4y78&t=768s
 (use-package cape
-  :bind ("C-c c" . cape-prefix-map)
+  :defer t
   :init
   (add-hook 'completion-at-point-functions #'cape-file -10)
   (add-hook 'completion-at-point-functions #'cape-keyword 90)
@@ -193,9 +193,7 @@
 ;; https://karthinks.com/software/fifteen-ways-to-use-embark/
 ;; https://github.com/oantolin/embark/
 (use-package embark
-  :bind
-  (("s-;" . embark-act)
-   ("s-m" . embark-dwim))
+  :defer t
   :init
   (setq prefix-help-command #'embark-prefix-help-command)
   :config
@@ -216,15 +214,7 @@
   (advice-add #'xref-edit-save-changes :after #'my/xref-edit-restore-meow-motion))
 
 (use-package consult
-  :bind
-  (([remap switch-to-buffer]              . consult-buffer)
-   ([remap switch-to-buffer-other-window] . consult-buffer-other-window)
-   ([remap switch-to-buffer-other-frame]  . consult-buffer-other-frame)
-   ([remap project-switch-to-buffer]      . consult-project-buffer)
-   ([remap bookmark-jump]                 . consult-bookmark)
-   ([remap yank-pop]                      . consult-yank-pop)
-   ([remap goto-line]                     . consult-goto-line)
-   ([remap imenu]                         . consult-imenu))
+  :defer t
   :init
   (advice-add #'register-preview :override #'consult-register-window)
   (setq register-preview-delay 0.5
@@ -275,8 +265,7 @@
   (global-eldoc-mode 1))
 
 (use-package eldoc-box
-  :commands eldoc-box-help-at-point
-  :bind ("s-h" . eldoc-box-help-at-point))
+  :commands eldoc-box-help-at-point)
 
 ;; Terminal
 
@@ -295,33 +284,14 @@
                    (list my/fish-shell "--login" "--interactive")))
   (ghostel-detect-password-prompts nil)
   (ghostel-enable-osc52 t)
-  :bind
-  (:map ghostel-semi-char-mode-map
-   ("s-v" . ghostel-yank)
-   :map ghostel-char-mode-map
-   ("s-v" . ghostel-yank))
   :config
   (ghostel-status-indicator-mode 1))
-
-(use-package ghostel-project
-  :ensure nil
-  :defer t
-  :init
-  (with-eval-after-load 'project
-    (keymap-set project-prefix-map "M" #'ghostel-project-list-buffers)
-    (add-to-list 'project-switch-commands
-                 '(ghostel-project-list-buffers "Ghostel buffers") t)))
 
 (use-package consult-ghostel
   :ensure (:host github :repo "dakra/ghostel"
            :files ("extensions/consult-ghostel/consult-ghostel.el"))
   :commands (consult-ghostel consult-ghostel-project consult-ghostel-status)
-  :bind (("C-x m" . consult-ghostel))
   :init
-  (with-eval-after-load 'project
-    (keymap-set project-prefix-map "m" #'consult-ghostel-project)
-    (add-to-list 'project-switch-commands
-                 '(consult-ghostel-project "Ghostel") t))
   (with-eval-after-load 'ghostel
     (with-eval-after-load 'consult
       (require 'consult-ghostel)))
@@ -341,6 +311,12 @@
   (cider-use-overlays t)
   (cider-overlays-use-font-lock t))
 
+(defun my/cider-clear-repl ()
+  "Clear the associated REPL, including when invoked from Clojure source."
+  (interactive)
+  (require 'cider)
+  (cider-find-and-clear-repl-output t))
+
 
 ;;;; Version Control using Jujutsu
 
@@ -354,12 +330,7 @@
              majutsu-log
              majutsu-dispatch
              majutsu-diff
-             majutsu-ediff)
-  :init
-  (with-eval-after-load 'project
-    (keymap-set project-prefix-map "j" #'majutsu)
-    (add-to-list 'project-switch-commands
-                 '(majutsu "Majutsu") t)))
+             majutsu-ediff))
 
 (use-package vc
   :ensure nil
@@ -410,10 +381,7 @@
 
 (use-package flymake
   :ensure nil
-  :bind
-  (:map flymake-mode-map
-   ("M-n" . flymake-goto-next-error)
-   ("M-p" . flymake-goto-prev-error))
+  :defer t
   :custom
   (flymake-show-diagnostics-at-end-of-line 'short))
 
@@ -464,7 +432,6 @@
 
 (use-package my-notes
   :ensure nil
-  :load-path "lisp"
   :commands (my-notes-find
              my-notes-insert-link
              my-notes-ripgrep
@@ -472,13 +439,6 @@
              my-notes-setup)
   :hook (markdown-mode . my-notes-setup)
   :init
-  (with-eval-after-load 'project
-    (keymap-set project-prefix-map "n" #'my-notes-find)
-    (keymap-set project-prefix-map "N" #'my-notes-ripgrep)
-    (add-to-list 'project-switch-commands
-                 '(my-notes-find "Notes") t)
-    (add-to-list 'project-switch-commands
-                 '(my-notes-ripgrep "Search notes") t))
   (with-eval-after-load 'consult
     (consult-customize
      my-notes-find my-notes-insert-link
@@ -491,13 +451,7 @@
   (visual-fill-column-center-text t))
 
 (use-package jinx
-  :hook (markdown-mode . jinx-mode)
-  :bind
-  (:map jinx-mode-map
-   ([remap ispell-word] . jinx-correct)
-   ("C-M-$"             . jinx-languages)
-   ("M-n"               . jinx-next)
-   ("M-p"               . jinx-previous)))
+  :hook (markdown-mode . jinx-mode))
 
 ;; Avy
 (defun my/avy-goto-delimiter ()
@@ -505,23 +459,13 @@
   (avy-jump "[][(){}\"]"))
 
 (use-package avy
-  :bind
-  (("s-a" . avy-goto-char-timer)
-   ("s-s" . my/avy-goto-delimiter)
-   :map isearch-mode-map
-   ("C-'" . avy-isearch))
+  :commands (avy-goto-char-timer avy-jump avy-isearch)
   :custom
   (avy-timeout-seconds 0.8))
 
 ;; Helpful
 (use-package helpful
-  :commands (helpful-at-point)
-  :bind
-  (([remap describe-function] . helpful-callable)
-   ([remap describe-variable] . helpful-variable)
-   ([remap describe-key]      . helpful-key)
-   ([remap describe-command]  . helpful-command)
-   ("C-h C-d"                 . helpful-at-point)))
+  :commands (helpful-at-point))
 
 ;; Treesit
 
@@ -578,9 +522,6 @@ With prefix argument FORCE, bypass the guard without adding a parser."
         (symex-mode-interface))
     (user-error "Symex is not configured for %s (use C-u to force)" major-mode)))
 
-;; Uses Right-Control + `;' (preserves `s-;' for `embark-act').
-(keymap-global-set "A-;" #'my/symex-enter)
-
 (defun my/hide-minor-mode-lighter (mode)
   "Hide MODE's lighter in the mode line."
   (when-let* ((entry (assq mode minor-mode-alist)))
@@ -604,9 +545,7 @@ With prefix argument FORCE, bypass the guard without adding a parser."
   :config
   (symex-mode 1)
   (my/hide-minor-mode-lighter 'symex-mode)
-  (my/hide-minor-mode-lighter 'lithium-mode)
-  ;; Prevent unbound printable keys from inserting text while Meow is paused.
-  (keymap-set symex-editing-mode-map "<remap> <self-insert-command>" #'ignore))
+  (my/hide-minor-mode-lighter 'lithium-mode))
 
 (use-package symex-ide
   :defer t
@@ -614,9 +553,7 @@ With prefix argument FORCE, bypass the guard without adding a parser."
            :files ("symex-ide/symex*.el"))
   :config
   (symex-ide-mode 1)
-  (my/hide-minor-mode-lighter 'symex-ide-mode)
-  ;; Preserve global `s-;' (`embark-act'); `e' already runs `symex-evaluate'.
-  (keymap-unset symex-editing-mode-map "s-;" t))
+  (my/hide-minor-mode-lighter 'symex-ide-mode))
 
 ;;;; Meow <-> Symex Bridge
 
@@ -771,202 +708,12 @@ With prefix argument FORCE, bypass the guard without adding a parser."
             unread-command-events
             (append (listify-key-sequence keys) unread-command-events)))))
 
-(with-eval-after-load 'symex
-  (keymap-set symex-editing-mode-map "?" #'my/symex-help))
-
-;; Wrapping (built-in `insert-pair' / `delete-pair')
-
+;; Wrapping behavior (keymap `my/wrap-map' lives in `lisp/my-keys.el')
 (setq delete-pair-blink-delay 0)
 (add-to-list 'insert-pair-alist '(?\` ?\`))
 
-(defvar-keymap my/wrap-map
-  :doc "Wrap region or N sexps via `insert-pair', or unwrap via `delete-pair'."
-  :prefix 'my/wrap-map
-  "("  #'insert-pair
-  "["  #'insert-pair
-  "{"  #'insert-pair
-  "<"  #'insert-pair
-  "\"" #'insert-pair
-  "'"  #'insert-pair
-  "`"  #'insert-pair
-  "u"  #'delete-pair)
-
-(keymap-global-set "C-c w" 'my/wrap-map)
-
-;; Cider Helper Function
-(defun my/cider-clear-repl ()
-  "Clear the associated REPL, including when invoked from Clojure source."
-  (interactive)
-  (require 'cider)
-  (cider-find-and-clear-repl-output t))
-
-;; Meow Leader Prefix Keymaps
-(defvar-keymap my/leader-active-buffer-map
-  :prefix 'my/leader-active-buffer-map
-  "s" #'replace-string
-  "w" #'delete-trailing-whitespace
-  "i" #'indent-region)
-
-(defvar-keymap my/leader-eglot-map
-  :prefix 'my/leader-eglot-map
-  "s" #'eglot
-  "q" #'eglot-shutdown
-  "a" #'eglot-code-actions
-  "r" #'eglot-rename
-  "f" #'eglot-format-buffer
-  "d" #'consult-flymake
-  "D" #'flymake-show-project-diagnostics)
-
-(defvar-keymap my/leader-cider-map
-  :prefix 'my/leader-cider-map
-  ;; connection/session
-  "j" #'cider-jack-in
-  "J" #'cider-jack-in-cljs
-  "c" #'cider-connect-clj
-  "C" #'cider-connect-cljs
-  "q" #'cider-quit
-  "r" #'cider-restart
-  "s" #'sesman-browser
-  ;; eval/load
-  "e" #'cider-eval-defun-at-point
-  "E" #'cider-eval-last-sexp
-  "b" #'cider-eval-buffer
-  "l" #'cider-load-buffer
-  "R" #'cider-eval-region
-  "p" #'cider-pprint-eval-defun-at-point
-  "i" #'cider-inspect-last-result
-  ;; repl
-  "z" #'cider-switch-to-repl-buffer
-  "Z" #'cider-switch-to-last-clojure-buffer
-  "x" #'my/cider-clear-repl
-  "n" #'cider-repl-set-ns
-  ;; navigation/docs
-  "." #'cider-find-var
-  "," #'cider-pop-back
-  "d" #'cider-doc
-  "D" #'cider-clojuredocs
-  "a" #'cider-apropos
-  ;; tests/debug
-  "t" #'cider-test-run-test
-  "T" #'cider-test-run-ns-tests
-  "P" #'cider-test-run-project-tests
-  "F" #'cider-test-rerun-failed-tests
-  "g" #'cider-debug-defun-at-point
-  ;; refresh/format
-  "u" #'cider-ns-refresh
-  "f" #'cider-format-buffer)
-
-(defvar-keymap my/leader-hunks-map
-  :prefix 'my/leader-hunks-map
-  "n" #'diff-hl-next-hunk
-  "p" #'diff-hl-previous-hunk
-  "h" #'diff-hl-show-hunk
-  "r" #'diff-hl-revert-hunk
-  "u" #'my/diff-hl-update)
-
-(defvar-keymap my/leader-dev-map
-  :prefix 'my/leader-dev-map
-  "i" #'consult-imenu
-  "o" #'consult-outline
-  "j" #'majutsu
-  "J" #'majutsu-log
-  "d" #'vc-diff           ; current file diff via vc-jj (async)
-  "D" #'vc-root-diff      ; full workspace diff via vc-jj (async)
-  "E" #'majutsu-ediff     ; 2/3-way visual diff & conflict resolution
-  "a" #'vc-annotate       ; blame via vc-jj
-  "B" #'difftastic-buffers
-  "h" 'my/leader-hunks-map
-  "e" 'my/leader-eglot-map
-  "c" 'my/leader-cider-map)
-
-(defvar-keymap my/leader-files-map
-  :prefix 'my/leader-files-map
-  "f" #'find-file
-  "r" #'consult-recent-file
-  "c" #'cape-file
-  "R" #'rename-visited-file
-  "d" #'dired-jump
-  "X" #'delete-file
-  "s" #'save-buffer)
-
-(defvar-keymap my/leader-buffers-map
-  :prefix 'my/leader-buffers-map
-  "b" #'consult-buffer
-  "h" #'my-home
-  "X" #'kill-buffer
-  "R" #'revert-buffer
-  "s" #'scratch-buffer
-  "i" #'ibuffer)
-
-(defvar-keymap my/leader-windows-map
-  :prefix 'my/leader-windows-map
-  "h" #'windmove-left
-  "j" #'windmove-down
-  "k" #'windmove-up
-  "l" #'windmove-right
-  "v" #'split-window-right
-  "s" #'split-window-below
-  "X" #'delete-window
-  "O" #'delete-other-windows
-  "=" #'balance-windows
-  "t" #'window-layout-transpose
-  "u" #'winner-undo
-  "r" #'winner-redo
-  "w" #'consult-buffer-other-window
-  "f" #'consult-buffer-other-frame)
-
-(defvar-keymap my/leader-tools-map
-  :prefix 'my/leader-tools-map
-  "t" #'consult-ghostel
-  "p" #'ghostel-project-new
-  "a" #'consult-ghostel-project
-  "s" #'consult-ghostel-status
-  "n" #'ghostel-status-next)
-
-(defvar-keymap my/leader-project-map
-  :prefix 'my/leader-project-map
-  "h" #'my-home
-  "p" #'project-switch-project
-  "f" #'project-find-file
-  "n" #'my-notes-find
-  "N" #'my-notes-ripgrep
-  "d" #'project-dired
-  "j" #'majutsu
-  "t" #'ghostel-project-new
-  "b" #'consult-project-buffer)
-
-(defvar-keymap my/leader-notes-map
-  :prefix 'my/leader-notes-map
-  "f" #'my-notes-find
-  "s" #'my-notes-ripgrep
-  "l" #'my-notes-insert-link
-  "o" #'markdown-follow-thing-at-point
-  "b" #'my-notes-backlinks
-  "x" #'markdown-toggle-gfm-checkbox
-  "d" #'markdown-do
-  "u" #'markdown-toggle-url-hiding
-  "m" #'markdown-toggle-markup-hiding
-  "i" #'markdown-toggle-inline-images)
-
-(defvar-keymap my/leader-search-map
-  :prefix 'my/leader-search-map
-  "s" #'consult-ripgrep
-  "l" #'consult-line
-  "L" #'consult-line-multi
-  "d" #'xref-find-definitions
-  "r" #'xref-find-references
-  "b" #'xref-go-back)
-
-(defvar-keymap my/leader-narrow-map
-  :prefix 'my/leader-narrow-map
-  "r" #'narrow-to-region
-  "f" #'narrow-to-defun
-  "w" #'widen)
-
-(defvar-keymap my/leader-help-map
-  :prefix 'my/leader-help-map
-  "h" #'helpful-at-point
-  "k" #'embark-bindings)
+;; Centralized personal keybindings (`lisp/my-keys.el')
+(require 'my-keys)
 
 (defun my/meow-describe-keymap-format-narrow (orig-fn pairs &optional width)
   "Fall back to 1 column when `meow--describe-keymap-format' is too narrow."
@@ -1005,108 +752,6 @@ With prefix argument FORCE, bypass the guard without adding a parser."
   :config
   (advice-add #'meow--describe-keymap-format :around
               #'my/meow-describe-keymap-format-narrow)
-  (defun meow-setup ()
-    (meow-leader-define-key
-     '("a" . my/leader-active-buffer-map)
-     '("d" . my/leader-dev-map)
-     '("f" . my/leader-files-map)
-     '("b" . my/leader-buffers-map)
-     '("w" . my/leader-windows-map)
-     '("t" . my/leader-tools-map)
-     '("p" . my/leader-project-map)
-     '("k" . my/leader-notes-map)
-     '("s" . my/leader-search-map)
-     '("n" . my/leader-narrow-map)
-     '("?" . my/leader-help-map)
-     '("j" . "H-j")
-     ;; Use SPC (0-9) for digit arguments.
-     '("1" . meow-digit-argument)
-     '("2" . meow-digit-argument)
-     '("3" . meow-digit-argument)
-     '("4" . meow-digit-argument)
-     '("5" . meow-digit-argument)
-     '("6" . meow-digit-argument)
-     '("7" . meow-digit-argument)
-     '("8" . meow-digit-argument)
-     '("9" . meow-digit-argument)
-     '("0" . meow-digit-argument)
-     '("/" . meow-keypad-describe-key))
-    (meow-motion-define-key
-     '("<escape>" . ignore)
-     '("j" . meow-next)
-     '("k" . meow-prev))
-    (meow-normal-define-key
-     '("0" . meow-expand-0)
-     '("9" . meow-expand-9)
-     '("8" . meow-expand-8)
-     '("7" . meow-expand-7)
-     '("6" . meow-expand-6)
-     '("5" . meow-expand-5)
-     '("4" . meow-expand-4)
-     '("3" . meow-expand-3)
-     '("2" . meow-expand-2)
-     '("1" . meow-expand-1)
-     ;; Moving Around
-     '("h" . meow-left)
-     '("H" . meow-left-expand)
-     '("j" . meow-next)
-     '("J" . meow-next-expand)
-     '("k" . meow-prev)
-     '("K" . meow-prev-expand)
-     '("l" . meow-right)
-     '("L" . meow-right-expand)
-     ;; Symex
-     '("t" . my/symex-enter)
-     ;; Traversal
-     '("b" . meow-back-word)
-     '("B" . meow-back-symbol)
-     '("e" . meow-next-word)
-     '("E" . meow-next-symbol)
-     '("f" . meow-find)
-     '("F" . meow-visit)
-     '("n" . meow-search)
-     ;; Negate & Reverse
-     '("R" . negative-argument)
-     '("r" . meow-reverse)
-     ;; Making Regions
-     '("," . meow-inner-of-thing)
-     '("." . meow-bounds-of-thing)
-     '("[" . meow-beginning-of-thing)
-     '("]" . meow-end-of-thing)
-     '("m" . meow-join)
-     '("o" . meow-block)
-     '("O" . meow-to-block)
-     '("g" . meow-cancel-selection)
-     '("G" . meow-grab)
-     '("p" . meow-yank)
-     '("P" . consult-yank-pop)
-     '("y" . meow-save)
-     '("Y" . meow-sync-grab)
-     '("z" . meow-pop-selection)
-     '("U" . meow-undo-in-selection)
-     ;; Add & Subtract
-     '("a" . meow-append)
-     '("A" . meow-open-below)
-     '("i" . meow-insert)
-     '("I" . meow-open-above)
-     '("d" . meow-delete)
-     '("D" . meow-backward-delete)
-     ;; Other
-     '("Q" . meow-quit)
-     '(";" . comment-dwim)
-     '("c" . meow-change)
-     '("C" . meow-replace)
-     '("/" . meow-last-buffer)
-     '("s" . my/wrap-map)
-     '("v" . meow-kill)
-     '("u" . meow-undo)
-     '("w" . meow-mark-word)
-     '("W" . meow-mark-symbol)
-     '("x" . meow-line)
-     '("X" . meow-goto-line)
-     '("'" . repeat)
-     '("<escape>" . ignore)))
-  (meow-setup)
   (meow-global-mode 1)
   :custom
   (meow-use-clipboard t))
@@ -1172,7 +817,6 @@ With prefix argument FORCE, bypass the guard without adding a parser."
   (uniquify-ignore-buffers-re "^\\*"))
 
 ;; Mission Control home buffer (`lisp/my-home.el')
-(add-to-list 'load-path (expand-file-name "lisp" user-emacs-directory))
 
 (defvar my/home--startup-done nil
   "Non-nil once `emacs-startup-hook' has finished processing CLI args.")
@@ -1330,6 +974,47 @@ With prefix argument ALL-BUFFERS (`C-u'), clear marks in all live Dired buffers.
   :config
   (require 'transient)
 
+  (defvar my/dirvish--hint-tiers-cache nil
+    "Cached Dirvish header-line hint strings derived from active keymaps.
+Cleared by `my/keys-setup-dirvish' whenever Dirvish keybindings are updated.")
+
+  (defun my/dirvish--hint-tiers (kind)
+    "Return cached responsive Dirvish hint strings for KIND (`dirvish' or `wdired')."
+    (or (plist-get my/dirvish--hint-tiers-cache kind)
+        (let* ((sub (lambda (s) (substitute-command-keys s t)))
+               (val
+                (pcase kind
+                  ('wdired
+                   (list (concat (propertize "WDired: " 'face 'font-lock-keyword-face)
+                                 (propertize
+                                  (funcall sub "\\<wdired-mode-map>\\[wdired-finish-edit] commit · \\[wdired-abort-changes] abort ")
+                                  'face 'shadow))
+                         (propertize
+                          (funcall sub "\\<wdired-mode-map>\\[wdired-finish-edit] save · \\[wdired-abort-changes] abort ")
+                          'face 'shadow)))
+                  ('dirvish
+                   (list :marked-suffixes
+                         (mapcar (lambda (tmpl)
+                                   (propertize (funcall sub (concat "\\<dirvish-mode-map>" tmpl))
+                                               'face 'shadow))
+                                 '("\\[dirvish-yank-menu] paste · \\[my/dirvish-unmark-all-buffers] clear · \\[dired-create-empty-file] file · \\[dired-create-directory] dir · \\[wdired-change-to-wdired-mode] edit · \\[my/dirvish-menu] menu "
+                                   "\\[dirvish-yank-menu] paste · \\[my/dirvish-unmark-all-buffers] clear · \\[my/dirvish-menu] menu "
+                                   "\\[dirvish-yank-menu] · \\[my/dirvish-unmark-all-buffers] · \\[my/dirvish-menu] "))
+                         :menu-only
+                         (propertize (funcall sub "\\<dirvish-mode-map>\\[my/dirvish-menu] menu ")
+                                     'face 'shadow)
+                         :default
+                         (mapcar (lambda (tmpl)
+                                   (propertize (funcall sub (concat "\\<dirvish-mode-map>" tmpl))
+                                               'face 'shadow))
+                                 '("\\[dired-create-empty-file] file · \\[dired-create-directory] dir · \\[wdired-change-to-wdired-mode] edit · \\[dired-do-copy] copy · \\[dired-do-rename] move · \\[dired-do-delete] del · \\[dired-mark] mark · \\[dirvish-yank-menu] paste · \\[my/dirvish-menu] menu "
+                                   "\\[dired-create-empty-file] \\[dired-create-directory] new · \\[wdired-change-to-wdired-mode] edit · \\[dired-do-copy]/\\[dired-do-rename]/\\[dired-do-delete] · \\[dired-mark] mark · \\[dirvish-yank-menu] paste · \\[my/dirvish-menu] menu "
+                                   "\\[wdired-change-to-wdired-mode] edit · \\[dired-do-copy]/\\[dired-do-rename]/\\[dired-do-delete] · \\[dirvish-yank-menu] paste · \\[my/dirvish-menu] menu "
+                                   "\\[my/dirvish-menu] menu ")))))))
+          (setq my/dirvish--hint-tiers-cache
+                (plist-put my/dirvish--hint-tiers-cache kind val))
+          val)))
+
   (dirvish-define-mode-line hints
     "Compact, responsive key hints in the Dirvish header line."
     (let* ((dv (dirvish-curr))
@@ -1341,21 +1026,15 @@ With prefix argument ALL-BUFFERS (`C-u'), clear marks in all live Dired buffers.
            (tiers
             (cond
              (wdired-p
-              (list (concat (propertize "WDired: " 'face 'font-lock-keyword-face)
-                            (propertize "C-c C-c commit · C-c C-k abort " 'face 'shadow))
-                    (propertize "C-c C-c save · C-c C-k abort " 'face 'shadow)))
+              (my/dirvish--hint-tiers 'wdired))
              ((> marked 0)
-              (let ((tag (propertize (format "%d marked: " marked) 'face 'dired-mark)))
-                (list (concat tag (propertize "y paste · M-U clear · . file · + dir · e edit · ? menu " 'face 'shadow))
-                      (concat tag (propertize "y paste · M-U clear · ? menu " 'face 'shadow))
-                      (concat tag (propertize "y · M-U · ? " 'face 'shadow))
-                      (propertize "? menu " 'face 'shadow))))
+              (let ((cache (my/dirvish--hint-tiers 'dirvish))
+                    (tag (propertize (format "%d marked: " marked) 'face 'dired-mark)))
+                (append (mapcar (lambda (s) (concat tag s))
+                                (plist-get cache :marked-suffixes))
+                        (list (plist-get cache :menu-only)))))
              (t
-              (mapcar (lambda (s) (propertize s 'face 'shadow))
-                      '(". file · + dir · e edit · C copy · R move · D del · m mark · y paste · ? menu "
-                        ". + new · e edit · C/R/D · m mark · y paste · ? menu "
-                        "e edit · C/R/D · y paste · ? menu "
-                        "? menu ")))))
+              (plist-get (my/dirvish--hint-tiers 'dirvish) :default))))
            (chosen (or (seq-find (lambda (s) (<= (string-width s) avail)) tiers) "")))
       chosen))
 
@@ -1364,8 +1043,10 @@ With prefix argument ALL-BUFFERS (`C-u'), clear marks in all live Dired buffers.
     (let* ((dir (abbreviate-file-name (dired-current-directory)))
            (count (my/dirvish--marked-count))
            (note (when (> count 0)
-                   (format "%d %s marked across Dired buffers — ready for y (paste/move) or M-U (clear)"
-                           count (if (= count 1) "file" "files")))))
+                   (substitute-command-keys
+                    (format "\\<dirvish-mode-map>%d %s marked across Dired buffers — ready for \\[dirvish-yank-menu] (paste/move) or \\[my/dirvish-unmark-all-buffers] (clear)"
+                            count (if (= count 1) "file" "files"))
+                    t))))
       (dirvish--format-menu-heading (format "Dirvish — %s" dir) note)))
 
   (transient-define-prefix my/dirvish-menu ()
@@ -1403,31 +1084,7 @@ With prefix argument ALL-BUFFERS (`C-u'), clear marks in all live Dired buffers.
       ("("   "Hide details"          dired-hide-details-mode)
       ("M-o" "Toggle hidden"         dired-omit-mode)
       ("!"   "Shell command"         dired-do-shell-command)
-      ("&"   "Async shell cmd"       dired-do-async-shell-command)]])
-  :bind
-  (:map dirvish-mode-map
-   ;; Navigation (pairs with Meow motion's j/k)
-   ("h"         . dired-up-directory)
-   ("l"         . dired-find-file)
-   ("TAB"       . dirvish-subtree-toggle)
-   ("<backtab>" . dirvish-subtree-remove)
-   ;; File creation, inline edit, search & view
-   ("."         . dired-create-empty-file)
-   ("e"         . wdired-change-to-wdired-mode)
-   ("U"         . my/dirvish-unmark-all)
-   ("M-U"       . my/dirvish-unmark-all-buffers)
-   ("/"         . dirvish-narrow)
-   ("F"         . dirvish-fd)
-   ("V"         . dirvish-layout-toggle)
-   ("M-l"       . dirvish-layout-switch)
-   ("M-o"       . dired-omit-mode)
-   ;; Discoverable Transient menus
-   ("?"         . my/dirvish-menu)
-   ("a"         . dirvish-setup-menu)
-   ("s"         . dirvish-quicksort)
-   ("*"         . dirvish-mark-menu)
-   ("y"         . dirvish-yank-menu)
-   ("w"         . dirvish-file-info-menu)))
+      ("&"   "Async shell cmd"       dired-do-async-shell-command)]]))
 
 ;;;; Emacs Core Packages
 
@@ -1435,15 +1092,7 @@ With prefix argument ALL-BUFFERS (`C-u'), clear marks in all live Dired buffers.
   :ensure nil
   :defer t
   :custom
-  (project-vc-extra-root-markers '(".project"))
-  :config
-  (keymap-set project-prefix-map "d" #'project-dired)
-  (setq project-switch-commands
-        (mapcar (lambda (entry)
-                  (if (eq (car entry) 'project-find-dir)
-                      '(project-dired "Dirvish" ?d)
-                    entry))
-                project-switch-commands)))
+  (project-vc-extra-root-markers '(".project")))
 
 (use-package isearch
   :ensure nil
@@ -1491,7 +1140,6 @@ With prefix argument ALL-BUFFERS (`C-u'), clear marks in all live Dired buffers.
   (column-number-mode 1)
   (delete-selection-mode 1)
   (context-menu-mode 1)
-  (windmove-default-keybindings 'super)
   :custom
   ;; UI & display
   (line-spacing 1)

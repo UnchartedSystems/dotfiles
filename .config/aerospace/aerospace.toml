@@ -1,5 +1,5 @@
-# Place a copy of this config to ~/.aerospace.toml
-# After that, you can edit ~/.aerospace.toml to your liking
+# AeroSpace configuration (~/.config/aerospace/aerospace.toml)
+# Note: ~/.aerospace.toml takes precedence if it also exists.
 
 config-version = 2
 
@@ -16,8 +16,13 @@ after-startup-command = []
 # Start AeroSpace at login
 start-at-login = true
 
+# Automatically reload config on save (reload once manually to activate)
+auto-reload-config = true
+
 # Normalizations. See: https://nikitabobko.github.io/AeroSpace/guide#normalization
-enable-normalization-flatten-containers = false
+# Note: If switching back to the commented-out 'split' workflow below, set
+# 'enable-normalization-flatten-containers = false' (split is a no-op when true).
+enable-normalization-flatten-containers = true
 enable-normalization-opposite-orientation-for-nested-containers = false
 
 # See: https://nikitabobko.github.io/AeroSpace/guide#layouts
@@ -40,10 +45,17 @@ default-root-container-orientation = 'auto'
 # Fallback value (if you omit the key): on-focused-monitor-changed = []
 on-focused-monitor-changed = ['move-mouse monitor-lazy-center']
 
-# You can effectively turn off macOS "Hide application" (cmd-h) feature by toggling this flag
-# Useful if you don't use this macOS feature, but accidentally hit cmd-h or cmd-cmd-ctrl-alt-h key
-# Also see: https://nikitabobko.github.io/AeroSpace/goodies#disable-hide-app
-automatically-unhide-macos-hidden-apps = true
+# Disabled in favor of blocking cmd-h / cmd-alt-h in [mode.main.binding]
+# See: https://nikitabobko.github.io/AeroSpace/goodies#disable-hide-app
+automatically-unhide-macos-hidden-apps = false
+
+# Environment variables passed to exec-* commands and callbacks.
+# See: https://nikitabobko.github.io/AeroSpace/guide#exec-env-vars
+[exec]
+inherit-env-vars = true
+
+[exec.env-vars]
+PATH = '/opt/homebrew/bin:/opt/homebrew/sbin:/opt/local/bin:/opt/local/sbin:/usr/local/bin:${PATH}'
 
 # Possible values: (qwerty|dvorak|colemak)
 # See https://nikitabobko.github.io/AeroSpace/guide#key-mapping
@@ -73,6 +85,10 @@ outer.right =      0
 
 [mode.main.binding]
 
+# Disable macOS "Hide application" (https://nikitabobko.github.io/AeroSpace/goodies#disable-hide-app)
+cmd-h = []
+cmd-alt-h = []
+
 ### Custom Keybinds
 
 # Helium
@@ -86,13 +102,13 @@ end tell'
 cmd-ctrl-alt-p = 'exec-and-forget /Applications/Zen.app/Contents/MacOS/zen --new-window about:blank'
 
 # Obsidian
-cmd-ctrl-alt-n = 'exec-and-forget /usr/local/bin/obsidian vault="Life" command id=workspace:new-window'
+cmd-ctrl-alt-n = 'exec-and-forget obsidian vault="Life" command id=workspace:new-window'
 
 # Ghostty
 cmd-ctrl-alt-t = 'exec-and-forget open -n /Applications/Ghostty.app'
 
 # Emacs
-cmd-ctrl-alt-g = 'exec-and-forget /opt/local/bin/fish -c "ec"'
+cmd-ctrl-alt-g = 'exec-and-forget fish -c "ec"'
 
 # All possible commands: https://nikitabobko.github.io/AeroSpace/commands
 # See: https://nikitabobko.github.io/AeroSpace/commands#exec-and-forget
@@ -102,6 +118,12 @@ cmd-ctrl-alt-g = 'exec-and-forget /opt/local/bin/fish -c "ec"'
 # See: https://nikitabobko.github.io/AeroSpace/commands#move-workspace-to-monitor
 # See: https://nikitabobko.github.io/AeroSpace/commands#focus-monitor
 # See: https://nikitabobko.github.io/AeroSpace/commands#summon-workspace
+
+### TODO: consider adding keybinds for:
+# - workspace --wrap-around prev / next (https://nikitabobko.github.io/AeroSpace/commands#workspace)
+# - workspace-back-and-forth (https://nikitabobko.github.io/AeroSpace/commands#workspace-back-and-forth)
+# - layout floating tiling (https://nikitabobko.github.io/AeroSpace/commands#layout)
+# - balance-sizes (https://nikitabobko.github.io/AeroSpace/commands#balance-sizes)
 
 
 # See: https://nikitabobko.github.io/AeroSpace/commands#close
@@ -127,15 +149,16 @@ cmd-ctrl-alt-right = 'focus right --boundaries-action wrap-around-the-workspace'
 cmd-ctrl-alt-semicolon = 'focus dfs-next --boundaries-action wrap-around-the-workspace'
 
 # See: https://nikitabobko.github.io/AeroSpace/commands#join-with
-#cmd-ctrl-alt-y = 'join-with left'
-#cmd-ctrl-alt-u = 'join-with down'
-#cmd-ctrl-alt-i = 'join-with up'
-#cmd-ctrl-alt-o = 'join-with right'
+cmd-ctrl-alt-y = 'join-with left'
+cmd-ctrl-alt-u = 'join-with down'
+cmd-ctrl-alt-i = 'join-with up'
+cmd-ctrl-alt-o = 'join-with right'
 
+# Alternative i3-style split workflow (requires enable-normalization-flatten-containers = false)
 # See: https://nikitabobko.github.io/AeroSpace/commands#split
-cmd-ctrl-alt-y = 'split horizontal'
-cmd-ctrl-alt-u = 'split vertical'
-cmd-ctrl-alt-i = 'split opposite'
+#cmd-ctrl-alt-y = 'split horizontal'
+#cmd-ctrl-alt-u = 'split vertical'
+#cmd-ctrl-alt-i = 'split opposite'
 
 # See: https://nikitabobko.github.io/AeroSpace/commands#move
 cmd-ctrl-alt-shift-h = 'move left'
@@ -183,31 +206,8 @@ cmd-ctrl-alt-shift-x = 'move-node-to-workspace X --focus-follows-window'
 cmd-ctrl-alt-shift-c = 'move-node-to-workspace C --focus-follows-window'
 cmd-ctrl-alt-shift-v = 'move-node-to-workspace V --focus-follows-window'
 
-# See: https://nikitabobko.github.io/AeroSpace/commands#workspace-back-and-forth
+# See: https://nikitabobko.github.io/AeroSpace/commands#focus-monitor
 cmd-ctrl-alt-tab = 'focus-monitor --wrap-around next'
-# See: https://nikitabobko.github.io/AeroSpace/commands#move-workspace-to-monitor
+# See: https://nikitabobko.github.io/AeroSpace/commands#move-node-to-monitor
 cmd-ctrl-alt-shift-tab = 'move-node-to-monitor --wrap-around next'
-
-# See: https://nikitabobko.github.io/AeroSpace/commands#mode
-cmd-ctrl-alt-shift-backslash = 'mode service'
-
-# 'service' binding mode declaration.
-# See: https://nikitabobko.github.io/AeroSpace/guide#binding-modes
-[mode.service.binding]
-esc = ['reload-config', 'mode main']
-r = ['flatten-workspace-tree', 'mode main'] # reset layout
-f = ['layout floating tiling', 'mode main'] # Toggle between floating and tiling layout
-backspace = ['close-all-windows-but-current', 'mode main']
-
-# sticky is not yet supported https://github.com/nikitabobko/AeroSpace/issues/2
-#s = ['layout sticky tiling', 'mode main']
-
-cmd-ctrl-alt-shift-h = ['join-with left', 'mode main']
-cmd-ctrl-alt-shift-j = ['join-with down', 'mode main']
-cmd-ctrl-alt-shift-k = ['join-with up', 'mode main']
-cmd-ctrl-alt-shift-l = ['join-with right', 'mode main']
-
-down = 'volume down'
-up = 'volume up'
-shift-down = ['volume set 0', 'mode main']
 

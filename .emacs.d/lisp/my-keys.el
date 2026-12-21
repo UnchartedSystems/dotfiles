@@ -341,6 +341,9 @@ Each entry has the form (KEY COMMAND LABEL [:replace OLD-COMMAND]).")
   :prefix 'my/leader-project-map
   "h" 'my-home
   "p" 'project-switch-project
+  "a" 'project-remember-project
+  "A" 'project-remember-projects-under
+  "D" 'project-forget-project
   "f" 'project-find-file
   "n" 'my-notes-find
   "N" 'my-notes-ripgrep

@@ -66,6 +66,7 @@ of not reflecting unsnapshotted edits."
 
 (defcustom my-home-quick-actions
   '(("Open init.el"   "nf-cod-settings_gear" my-home--open-init-file)
+    ("Add project"    "nf-cod-new_folder"    my-home-add-project)
     ("Switch project" "nf-cod-folder"        project-switch-project)
     ("New Ghostel"    "nf-cod-terminal"      ghostel)
     ("Agent Shell"    "nf-cod-sparkle"       agent-shell)
@@ -439,7 +440,7 @@ Results are ignored if GENERATION no longer matches `my-home--vcs-generation'."
               "Projects"
               (propertize (format " (%d)" (length roots)) 'face 'shadow)))
     (if (null roots)
-        (insert "  " (propertize "No known projects yet. Use SPC p p to add one." 'face 'shadow) "\n")
+        (insert "  " (propertize "No known projects yet. Press + or use SPC p p to add one." 'face 'shadow) "\n")
       (let* ((max-name (min 28 (max 16 (apply #'max (mapcar (lambda (r)
                                                               (length (my-home--project-name r)))
                                                             roots)))))
@@ -729,6 +730,47 @@ With prefix arg NEW, always spawn a new Ghostel terminal."
   (let ((default-directory (my-home--require-project-at-point)))
     (call-interactively #'agent-shell)))
 
+(defun my-home--known-root-matches (root)
+  "Return entries from `project-known-project-roots' matching normalized ROOT."
+  (cl-loop for known in (project-known-project-roots)
+           when (if (file-remote-p root)
+                    (equal (file-name-as-directory known) root)
+                  (and (not (file-remote-p known))
+                       (equal (my-home--normalize-dir known) root)))
+           collect known))
+
+(defun my-home-add-project (dir)
+  "Remember the project at DIR and refresh Mission Control.
+If DIR has no recognized VCS or `.project' root, offer to create an
+empty `.project' marker file."
+  (interactive (list (read-directory-name "Add project directory: ")))
+  (let* ((dir (if (file-remote-p dir)
+                  (file-name-as-directory dir)
+                (my-home--normalize-dir dir)))
+         (pr (or (project-current nil dir)
+                 (and (not (file-remote-p dir))
+                      (y-or-n-p (format "No VCS root in %s. Create .project marker? "
+                                        (abbreviate-file-name dir)))
+                      (progn
+                        (write-region "" nil (expand-file-name ".project" dir) nil 'silent)
+                        (when (fboundp 'project--clear-cache)
+                          (project--clear-cache))
+                        (project-current nil dir)))
+                 (user-error "No project found in %s" (abbreviate-file-name dir))))
+         (root (if (file-remote-p (project-root pr))
+                   (file-name-as-directory (project-root pr))
+                 (my-home--normalize-dir (project-root pr)))))
+    (project-remember-project pr)
+    (unless (my-home--known-root-matches root)
+      (user-error "Project %s is excluded by `project-list-exclude'"
+                  (abbreviate-file-name root)))
+    (my-home--probe-vcs root my-home--vcs-generation)
+    (when-let* ((buf (get-buffer my-home-buffer-name)))
+      (with-current-buffer buf
+        (when (derived-mode-p 'my-home-mode)
+          (my-home--render t))))
+    (message "Remembered project %s" (abbreviate-file-name root))))
+
 (defun my-home-delete-at-point ()
   "Forget the project or delete the bookmark at point."
   (interactive)
@@ -737,7 +779,11 @@ With prefix arg NEW, always spawn a new Ghostel terminal."
      ((cl-typep sec 'my-home-project-section)
       (let ((root (oref sec value)))
         (when (y-or-n-p (format "Forget project %s? " (abbreviate-file-name root)))
-          (project-forget-project root)
+          (dolist (entry (or (my-home--known-root-matches root)
+                             (list (if (file-remote-p root)
+                                       root
+                                     (abbreviate-file-name root)))))
+            (project-forget-project entry))
           (remhash root my-home--vcs-cache)
           (my-home--render t))))
      ((cl-typep sec 'my-home-bookmark-section)
@@ -774,6 +820,7 @@ With prefix arg NEW, always spawn a new Ghostel terminal."
            " | \\[my-home-project-ripgrep] rg"
            " | \\[my-home-project-cider] cider"
            " | \\[my-home-project-agent-shell] agent"
+           " | \\[my-home-add-project] add"
            " | \\[my-home-delete-at-point] forget"
            " | \\[my-home-kill-at-point] kill"
            " | \\[magit-section-toggle] fold"
@@ -820,6 +867,7 @@ With prefix arg NEW, always spawn a new Ghostel terminal."
   "s"         #'my-home-project-ripgrep
   "c"         #'my-home-project-cider
   "a"         #'my-home-project-agent-shell
+  "+"         #'my-home-add-project
   "D"         #'my-home-delete-at-point
   "X"         #'my-home-kill-at-point
   "g"         #'my-home-refresh

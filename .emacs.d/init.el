@@ -1085,11 +1085,34 @@ Cleared by `my/keys-setup-dirvish' whenever Dirvish keybindings are updated.")
 
 ;;;; Emacs Core Packages
 
+(defun my/project-excluded-p (project)
+  "Return non-nil when PROJECT should not be saved to `project-list-file'."
+  (let ((root (project-root project)))
+    (unless (file-remote-p root)
+      (let* ((expanded (file-name-as-directory (expand-file-name root)))
+             (home (file-name-as-directory (expand-file-name "~")))
+             (elpaca (file-name-as-directory
+                      (expand-file-name "elpaca" user-emacs-directory))))
+        (or (string= expanded home)
+            (string-prefix-p elpaca expanded)
+            (string-match-p "\\`\\(?:/private\\)?/\\(?:tmp\\|var/folders\\)/"
+                            expanded))))))
+
+(defun my/project-auto-remember ()
+  "Remember the current local project when visiting a file inside it."
+  (when (and buffer-file-name
+             (not (file-remote-p buffer-file-name)))
+    (when-let* ((pr (project-current nil)))
+      (project-remember-project pr nil t))))
+
 (use-package project
   :ensure nil
   :defer t
+  :init
+  (add-hook 'find-file-hook #'my/project-auto-remember)
   :custom
-  (project-vc-extra-root-markers '(".project")))
+  (project-vc-extra-root-markers '(".project"))
+  (project-list-exclude '(my/project-excluded-p)))
 
 (use-package isearch
   :ensure nil

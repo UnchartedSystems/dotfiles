@@ -17,6 +17,7 @@
 (require 'subr-x)
 
 (declare-function agent-shell "agent-shell" (&optional arg))
+(declare-function avy-process "avy" (candidates &optional overlay-fn cleanup-fn))
 (declare-function cider-jack-in "cider" (params))
 (declare-function consult-project-buffer "consult" ())
 (declare-function consult-ripgrep "consult" (&optional dir initial))
@@ -27,9 +28,15 @@
 (declare-function ghostel-status-buffer-state "ghostel-status" (buffer &optional states))
 (declare-function magit-status "magit-status" (&optional directory cache))
 (declare-function majutsu-log "majutsu-log" (&optional directory))
+(declare-function my-notes-find "my-notes" ())
+(declare-function my-notes-ripgrep "my-notes" ())
 (declare-function nerd-icons-codicon "nerd-icons" (icon-name &rest args))
 (declare-function nerd-icons-icon-for-file "nerd-icons" (file &rest arg-overrides))
 (declare-function nerd-icons-octicon "nerd-icons" (icon-name &rest args))
+
+(defvar avy-action)
+(defvar avy-all-windows)
+(defvar avy-command)
 
 ;;;; Customization
 
@@ -633,9 +640,7 @@ When PRESERVE-POINT is non-nil, restore line, column, and window scroll."
     (cond
      ((cl-typep sec 'my-home-project-section)
       (let ((default-directory (oref sec value)))
-        (if other-window
-            (project-switch-project default-directory)
-          (project-find-file))))
+        (project-switch-project default-directory)))
      ((cl-typep sec 'my-home-buffer-section)
       (let ((buf (oref sec value)))
         (if (buffer-live-p buf)
@@ -662,11 +667,61 @@ When PRESERVE-POINT is non-nil, restore line, column, and window scroll."
   (interactive)
   (my-home-open-at-point t))
 
+(defun my-home--jump-candidates (&optional beg end)
+  "Return visible actionable item start positions in the current window.
+Optional BEG and END bound the scan region."
+  (let ((win (selected-window))
+        (start (or beg (window-start)))
+        (limit (or end (window-end (selected-window) t)))
+        cands)
+    (save-excursion
+      (goto-char start)
+      (beginning-of-line)
+      (while (and (< (point) limit) (not (eobp)))
+        (when (and (>= (point) start)
+                   (not (invisible-p (point))))
+          (let ((sec (magit-current-section)))
+            (when (and sec
+                       (= (point) (oref sec start))
+                       (or (cl-typep sec 'my-home-project-section)
+                           (cl-typep sec 'my-home-buffer-section)
+                           (cl-typep sec 'my-home-file-section)
+                           (cl-typep sec 'my-home-bookmark-section)
+                           (cl-typep sec 'my-home-action-section)))
+              (push (cons (point) win) cands))))
+        (forward-line 1)))
+    (nreverse cands)))
+
+(defun my-home-jump ()
+  "Jump to a visible actionable item in `*home*' via Avy."
+  (interactive)
+  (require 'avy)
+  (let ((cands (my-home--jump-candidates)))
+    (if (null cands)
+        (user-error "No visible items to jump to")
+      (let ((avy-all-windows nil)
+            (avy-action nil)
+            (avy-command 'my-home-jump))
+        (avy-process cands))
+      (magit-section-update-highlight))))
+
 (defun my-home-project-find-file ()
   "Run `project-find-file' in the project at point."
   (interactive)
   (let ((default-directory (my-home--require-project-at-point)))
     (project-find-file)))
+
+(defun my-home-project-notes ()
+  "Open or create a Markdown note in the project at point."
+  (interactive)
+  (let ((default-directory (my-home--require-project-at-point)))
+    (my-notes-find)))
+
+(defun my-home-project-notes-ripgrep ()
+  "Search Markdown notes in the project at point."
+  (interactive)
+  (let ((default-directory (my-home--require-project-at-point)))
+    (my-notes-ripgrep)))
 
 (defun my-home-project-vcs ()
   "Open Majutsu (for `.jj') or Magit (for `.git') in the project at point."
@@ -811,8 +866,9 @@ empty `.project' marker file."
   (substitute-command-keys
    (concat "\\<my-home-mode-map>"
            "\\[my-home-open-at-point] open"
-           " | \\[my-home-open-other-window] other-win"
+           " | \\[my-home-jump] jump"
            " | \\[my-home-project-find-file] file"
+           " | \\[my-home-project-notes]/\\[my-home-project-notes-ripgrep] notes"
            " | \\[my-home-project-vcs] vcs"
            " | \\[my-home-project-ghostel]/\\[my-home-project-ghostel-new] ghostel"
            " | \\[my-home-project-dired] dired"
@@ -829,20 +885,25 @@ empty `.project' marker file."
            " (C-u \\[my-home-help] full)")
    t))
 
-(defun my-home--header-line ()
-  "Build header-line hint string dynamically from `my-home-mode-map'."
-  (substitute-command-keys
-   (concat " \\<my-home-mode-map>"
-           "\\[my-home-open-at-point] open"
-           " · \\[my-home-project-find-file] file"
-           " · \\[my-home-project-vcs] vcs"
-           " · \\[my-home-project-ghostel] ghostel"
-           " · \\[my-home-project-dired] dired"
-           " · \\[my-home-project-ripgrep] rg"
-           " · \\[magit-section-toggle] fold"
-           " · \\[my-home-refresh] refresh"
-           " · \\[my-home-help] help")
-   t))
+(defconst my-home--header-line-templates
+  '("\\[my-home-open-at-point] open · \\[my-home-jump] jump · \\[my-home-project-find-file] file · \\[my-home-project-notes]/\\[my-home-project-notes-ripgrep] notes · \\[my-home-project-vcs] vcs · \\[my-home-project-ghostel] ghostel · \\[my-home-project-dired] dired · \\[my-home-project-ripgrep] rg · \\[magit-section-toggle] fold · \\[my-home-refresh] refresh · \\[my-home-help] help"
+    "\\[my-home-open-at-point] open · \\[my-home-jump] jump · \\[my-home-project-find-file] file · \\[my-home-project-notes]/\\[my-home-project-notes-ripgrep] notes · \\[my-home-project-vcs] vcs · \\[my-home-project-ghostel] ghostel · \\[magit-section-toggle] fold · \\[my-home-help] help"
+    "\\[my-home-open-at-point] open · \\[my-home-jump] jump · \\[my-home-project-find-file] file · \\[my-home-project-notes]/\\[my-home-project-notes-ripgrep] notes · \\[my-home-help] help"
+    "\\[my-home-open-at-point] open · \\[my-home-jump] jump · \\[my-home-help] help")
+  "Responsive header-line hint templates, widest to narrowest.")
+
+(defun my-home--header-line (&optional width)
+  "Build responsive header-line hint string dynamically from `my-home-mode-map'.
+When WIDTH is non-nil, choose the widest tier that fits WIDTH columns;
+otherwise use `(window-width)'."
+  (let* ((avail (or width (window-width)))
+         (tiers (mapcar (lambda (tmpl)
+                          (substitute-command-keys
+                           (concat " \\<my-home-mode-map>" tmpl)
+                           t))
+                        my-home--header-line-templates)))
+    (or (seq-find (lambda (s) (<= (string-width s) avail)) tiers)
+        (car (last tiers)))))
 
 (defun my-home-help (&optional full)
   "Echo a compact key summary.  With FULL (`C-u'), run `describe-mode'."
@@ -857,8 +918,10 @@ empty `.project' marker file."
   :parent magit-section-mode-map
   "RET"       #'my-home-open-at-point
   "<mouse-1>" #'my-home-open-at-point
-  "o"         #'my-home-open-other-window
+  ";"         #'my-home-jump
   "f"         #'my-home-project-find-file
+  "n"         #'my-home-project-notes
+  "N"         #'my-home-project-notes-ripgrep
   "v"         #'my-home-project-vcs
   "t"         #'my-home-project-ghostel
   "T"         #'my-home-project-ghostel-new
@@ -880,7 +943,7 @@ empty `.project' marker file."
   (setq-local global-hl-line-mode nil)
   (setq-local revert-buffer-function (lambda (_ignore _noconfirm) (my-home-refresh)))
   (setq-local header-line-format
-              (propertize (my-home--header-line) 'face 'shadow)))
+              '(:eval (propertize (my-home--header-line) 'face 'shadow))))
 
 ;;;###autoload
 (defun my-home-refresh ()

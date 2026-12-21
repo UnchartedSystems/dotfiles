@@ -456,7 +456,7 @@
   (avy-jump "[][(){}\"]"))
 
 (use-package avy
-  :commands (avy-goto-char-timer avy-jump avy-isearch)
+  :commands (avy-goto-char-timer avy-goto-line avy-jump avy-isearch)
   :custom
   (avy-timeout-seconds 0.8))
 
@@ -949,6 +949,37 @@ With prefix argument ALL-BUFFERS (`C-u'), clear marks in all live Dired buffers.
     (dired-unmark-all-marks)
     (force-mode-line-update t)))
 
+(defun my/dirvish--jump-candidates (&optional beg end)
+  "Return visible filename start positions in the current Dired/Dirvish window.
+Optional BEG and END bound the scan region."
+  (let ((win (selected-window))
+        (start (or beg (window-start)))
+        (limit (or end (window-end (selected-window) t)))
+        cands)
+    (save-excursion
+      (goto-char start)
+      (beginning-of-line)
+      (while (and (< (point) limit) (not (eobp)))
+        (when-let* ((pos (dired-move-to-filename)))
+          (when (and (>= pos start)
+                     (< pos limit)
+                     (not (invisible-p pos)))
+            (push (cons pos win) cands)))
+        (forward-line 1)))
+    (nreverse cands)))
+
+(defun my/dirvish-jump ()
+  "Jump to a visible entry in the current Dirvish window via Avy."
+  (interactive)
+  (require 'avy)
+  (let ((cands (my/dirvish--jump-candidates)))
+    (if (null cands)
+        (user-error "No visible entries to jump to")
+      (let ((avy-all-windows nil)
+            (avy-action nil)
+            (avy-command 'my/dirvish-jump))
+        (avy-process cands)))))
+
 ;; No separate nerd-icons-dired declaration: Dirvish renders the icons.
 (use-package dirvish
   :defer t
@@ -1068,6 +1099,7 @@ Cleared by `my/keys-setup-dirvish' whenever Dirvish keybindings are updated.")
      ["Navigate & Filter"
       ("h"   "Parent dir"            dired-up-directory)
       ("l"   "Open / enter"          dired-find-file)
+      (";"   "Jump to entry"         my/dirvish-jump)
       ("o"   "Open other window"     dired-find-file-other-window)
       ("TAB" "Toggle folder tree"    dirvish-subtree-toggle)
       ("/"   "Filter live"           dirvish-narrow)

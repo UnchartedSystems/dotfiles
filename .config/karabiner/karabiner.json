@@ -5,7 +5,64 @@
             "complex_modifications": {
                 "rules": [
                     {
-                        "description": "Remap Right Option to Command + Control + Option (passes through other modifiers like Shift, Command, etc.)",
+                        "description": "AeroSpace Join Layer: Right Option + Left Command + h/j/k/l -> Cmd+Ctrl+Opt+F13..F16",
+                        "manipulators": [
+                            {
+                                "from": {
+                                    "key_code": "h",
+                                    "modifiers": { "mandatory": ["right_command", "left_control", "right_option", "left_command"] }
+                                },
+                                "to": [
+                                    {
+                                        "key_code": "f13",
+                                        "modifiers": ["right_command", "left_control", "right_option"]
+                                    }
+                                ],
+                                "type": "basic"
+                            },
+                            {
+                                "from": {
+                                    "key_code": "j",
+                                    "modifiers": { "mandatory": ["right_command", "left_control", "right_option", "left_command"] }
+                                },
+                                "to": [
+                                    {
+                                        "key_code": "f14",
+                                        "modifiers": ["right_command", "left_control", "right_option"]
+                                    }
+                                ],
+                                "type": "basic"
+                            },
+                            {
+                                "from": {
+                                    "key_code": "k",
+                                    "modifiers": { "mandatory": ["right_command", "left_control", "right_option", "left_command"] }
+                                },
+                                "to": [
+                                    {
+                                        "key_code": "f15",
+                                        "modifiers": ["right_command", "left_control", "right_option"]
+                                    }
+                                ],
+                                "type": "basic"
+                            },
+                            {
+                                "from": {
+                                    "key_code": "l",
+                                    "modifiers": { "mandatory": ["right_command", "left_control", "right_option", "left_command"] }
+                                },
+                                "to": [
+                                    {
+                                        "key_code": "f16",
+                                        "modifiers": ["right_command", "left_control", "right_option"]
+                                    }
+                                ],
+                                "type": "basic"
+                            }
+                        ]
+                    },
+                    {
+                        "description": "Right Option -> Right Cmd + Left Ctrl + Right Opt (AeroSpace base modifier)",
                         "manipulators": [
                             {
                                 "from": {
@@ -14,8 +71,8 @@
                                 },
                                 "to": [
                                     {
-                                        "key_code": "left_option",
-                                        "modifiers": ["left_command", "left_control"]
+                                        "key_code": "right_command",
+                                        "modifiers": ["left_control", "right_option"]
                                     }
                                 ],
                                 "type": "basic"

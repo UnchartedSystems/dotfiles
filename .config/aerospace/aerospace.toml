@@ -11,7 +11,7 @@ after-login-command = []
 # You can use it to add commands that run after AeroSpace startup.
 # 'after-startup-command' is run after 'after-login-command'
 # Available commands : https://nikitabobko.github.io/AeroSpace/commands
-after-startup-command = []
+after-startup-command = ['workspace A']
 
 # Start AeroSpace at login
 start-at-login = true
@@ -101,9 +101,6 @@ end tell'
 
 cmd-ctrl-alt-p = 'exec-and-forget /Applications/Zen.app/Contents/MacOS/zen --new-window about:blank'
 
-# Obsidian
-cmd-ctrl-alt-n = 'exec-and-forget obsidian vault="Life" command id=workspace:new-window'
-
 # Ghostty
 cmd-ctrl-alt-t = 'exec-and-forget open -n /Applications/Ghostty.app'
 
@@ -149,10 +146,11 @@ cmd-ctrl-alt-right = 'focus right --boundaries-action wrap-around-the-workspace'
 cmd-ctrl-alt-semicolon = 'focus dfs-next --boundaries-action wrap-around-the-workspace'
 
 # See: https://nikitabobko.github.io/AeroSpace/commands#join-with
-cmd-ctrl-alt-y = 'join-with left'
-cmd-ctrl-alt-u = 'join-with down'
-cmd-ctrl-alt-i = 'join-with up'
-cmd-ctrl-alt-o = 'join-with right'
+# Triggered via Karabiner virtual layer: Right Option + Left Command + h/j/k/l
+cmd-ctrl-alt-f13 = 'join-with left'
+cmd-ctrl-alt-f14 = 'join-with down'
+cmd-ctrl-alt-f15 = 'join-with up'
+cmd-ctrl-alt-f16 = 'join-with right'
 
 # Alternative i3-style split workflow (requires enable-normalization-flatten-containers = false)
 # See: https://nikitabobko.github.io/AeroSpace/commands#split

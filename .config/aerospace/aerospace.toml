@@ -124,7 +124,9 @@ cmd-ctrl-alt-g = 'exec-and-forget fish -c "ec"'
 
 
 # See: https://nikitabobko.github.io/AeroSpace/commands#close
-cmd-ctrl-alt-esc = 'close --quit-if-last-window'
+# Use plain `close` for Emacs: `--quit-if-last-window` calls NSRunningApplication.terminate(),
+# which hits a missing event-loop wakeup in GNU Emacs's `-[EmacsApp terminate:]` (and kills the daemon).
+cmd-ctrl-alt-esc = 'test %{app-bundle-id} = org.gnu.Emacs && close || close --quit-if-last-window'
 
 # See: https://nikitabobko.github.io/AeroSpace/commands#layout
 cmd-ctrl-alt-slash = 'layout tiles horizontal vertical'

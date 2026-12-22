@@ -393,6 +393,9 @@
 ;; Markdown & Project Notes
 (defun my/markdown-eglot-ensure ()
   "Start Eglot (`marksman') for local Markdown files inside a project."
+  ;; Marksman advertises a document-wide TOC code action at every cursor
+  ;; position; suppress passive hints while keeping `eglot-code-actions' usable.
+  (setq-local eglot-code-action-indications nil)
   (when (and buffer-file-name
              (not (file-remote-p buffer-file-name))
              (executable-find "marksman")
@@ -430,6 +433,7 @@
 (use-package my-notes
   :ensure nil
   :commands (my-notes-find
+             my-notes-find-heading
              my-notes-insert-link
              my-notes-ripgrep
              my-notes-backlinks
@@ -438,13 +442,13 @@
   :init
   (with-eval-after-load 'consult
     (consult-customize
-     my-notes-find my-notes-insert-link
+     my-notes-find my-notes-find-heading my-notes-insert-link
      :preview-key '(:debounce 0.25 any))))
 
 (use-package visual-fill-column
   :defer t
   :custom
-  (visual-fill-column-width 90)
+  (visual-fill-column-width 75)
   (visual-fill-column-center-text t))
 
 (use-package jinx
@@ -818,15 +822,41 @@ With prefix argument FORCE, bypass the guard without adding a parser."
 (defvar my/home--startup-done nil
   "Non-nil once `emacs-startup-hook' has finished processing CLI args.")
 
+(defun my/home-initial-buffer ()
+  "Return the `*home*' buffer when available, else `*scratch*'."
+  (if (and (bound-and-true-p elpaca-after-init-time)
+           (locate-library "magit-section")
+           (require 'my-home nil t))
+      (my-home-open)
+    (get-scratch-buffer-create)))
+
+(defun my/home-on-new-frame (frame)
+  "Display `*home*' in interactive new frames created without a target buffer."
+  (when (and (frame-live-p frame)
+             (not (frame-parameter frame 'parent-frame)))
+    (with-selected-frame frame
+      (let ((switch-to-buffer-obey-display-actions nil))
+        (switch-to-buffer (my/home-initial-buffer) 'norecord t))))
+  frame)
+
+(defun my/home-on-make-frame (orig-fn &optional parameters)
+  "Display `*home*' when `make-frame' is invoked interactively (e.g. `s-n')."
+  (let ((frame (funcall orig-fn parameters)))
+    (when (and (eq this-command 'make-frame)
+               (null parameters))
+      (my/home-on-new-frame frame))
+    frame))
+
 (defun my/home-maybe-open ()
-  "Display `*home*' once startup and Elpaca finish, if no file was opened."
+  "Enable `*home*' as default frame buffer and open it on empty startup."
   (when (and my/home--startup-done
              (bound-and-true-p elpaca-after-init-time)
-             (not noninteractive)
-             (string= (buffer-name (window-buffer)) "*scratch*")
-             (locate-library "magit-section")
-             (require 'my-home nil t))
-    (my-home)))
+             (not noninteractive))
+    (setq initial-buffer-choice #'my/home-initial-buffer)
+    (when (and (string= (buffer-name (window-buffer)) "*scratch*")
+               (locate-library "magit-section")
+               (require 'my-home nil t))
+      (my-home))))
 
 (defun my/home-on-startup ()
   "Record that Emacs startup finished and open `*home*' if Elpaca is ready."
@@ -838,7 +868,9 @@ With prefix argument FORCE, bypass the guard without adding a parser."
   :commands (my-home my-home-open my-home-refresh)
   :init
   (add-hook 'emacs-startup-hook #'my/home-on-startup)
-  (add-hook 'elpaca-after-init-hook #'my/home-maybe-open t))
+  (add-hook 'elpaca-after-init-hook #'my/home-maybe-open t)
+  (advice-add #'make-frame-command :filter-return #'my/home-on-new-frame)
+  (advice-add #'make-frame :around #'my/home-on-make-frame))
 
 ;;;; Windowing
 

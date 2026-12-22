@@ -173,7 +173,8 @@ With prefix argument GLOBAL (`C-u'), include `global-map' as well."
     ("m" consult-ghostel-project      "Ghostel")
     ("M" ghostel-project-list-buffers "Ghostel buffers")
     ("n" my-notes-find                "Notes")
-    ("N" my-notes-ripgrep             "Search notes"))
+    ("N" my-notes-ripgrep             "Search notes")
+    ("h" my-notes-find-heading        "Note headings"))
   "Custom `project-prefix-map' and `project-switch-commands' entries.
 Each entry has the form (KEY COMMAND LABEL [:replace OLD-COMMAND]).")
 
@@ -355,6 +356,7 @@ Each entry has the form (KEY COMMAND LABEL [:replace OLD-COMMAND]).")
 (defvar-keymap my/leader-notes-map
   :prefix 'my/leader-notes-map
   "f" 'my-notes-find
+  "h" 'my-notes-find-heading
   "s" 'my-notes-ripgrep
   "l" 'my-notes-insert-link
   "o" 'markdown-follow-thing-at-point

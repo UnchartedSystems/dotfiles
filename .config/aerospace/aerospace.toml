@@ -93,10 +93,10 @@ cmd-alt-h = []
 
 # Helium
 cmd-ctrl-alt-b = '''exec-and-forget osascript -e '
-tell application "Helium"
-    make new window
-    activate
-end tell'
+if application "Helium" is running then
+    tell application "Helium" to make new window
+end if
+tell application "Helium" to activate'
 '''
 
 cmd-ctrl-alt-p = 'exec-and-forget /Applications/Zen.app/Contents/MacOS/zen --new-window about:blank'

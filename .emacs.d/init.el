@@ -435,6 +435,7 @@
   :commands (my-notes-find
              my-notes-find-heading
              my-notes-insert-link
+             my-notes-insert-heading-link
              my-notes-ripgrep
              my-notes-backlinks
              my-notes-setup)
@@ -443,6 +444,7 @@
   (with-eval-after-load 'consult
     (consult-customize
      my-notes-find my-notes-find-heading my-notes-insert-link
+     my-notes-insert-heading-link
      :preview-key '(:debounce 0.25 any))))
 
 (use-package visual-fill-column

@@ -359,6 +359,7 @@ Each entry has the form (KEY COMMAND LABEL [:replace OLD-COMMAND]).")
   "h" 'my-notes-find-heading
   "s" 'my-notes-ripgrep
   "l" 'my-notes-insert-link
+  "L" 'my-notes-insert-heading-link
   "o" 'markdown-follow-thing-at-point
   "b" 'my-notes-backlinks
   "x" 'markdown-toggle-gfm-checkbox

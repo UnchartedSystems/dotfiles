@@ -9,6 +9,7 @@
 ;;   `my-notes-find'         - Quick switcher (open by H1/path, preview, create-on-miss)
 ;;   `my-notes-find-heading' - Jump to any heading across project Markdown notes
 ;;   `my-notes-insert-link'  - Insert `[Title](relative/path.md)', wrapping active region
+;;   `my-notes-insert-heading-link' - Link to a specific project heading
 ;;   `my-notes-ripgrep'      - Full-text search across project Markdown files
 ;;   `my-notes-backlinks'    - Show verified backlinks to the current note via `xref'
 ;;
@@ -54,11 +55,15 @@ does not yet exist (unless `my-notes-default-directory' is set buffer-locally)."
   "When non-nil, `my-notes-insert-link' creates a stub file on disk for new notes."
   :type 'boolean)
 
+(defcustom my-notes-heading-link-separator " # "
+  "Separator between the note title and heading in generated link labels."
+  :type 'string)
+
 (defvar my-notes--history nil
   "Minibuffer history for `my-notes' pickers.")
 
 (defvar my-notes--heading-history nil
-  "Minibuffer history for `my-notes-find-heading'.")
+  "Minibuffer history for project heading pickers.")
 
 ;;;; Helpers
 
@@ -76,11 +81,49 @@ does not yet exist (unless `my-notes-default-directory' is set buffer-locally)."
         (format-time-string "note-%Y%m%d-%H%M%S")
       trimmed)))
 
+;; TODO Revisit heading links after testing them in real notes.
+;; - Check rename edits against the exact target before applying them.
+;;   Marksman can conflate Foo_bar and Foobar.  Renaming or reordering
+;;   duplicate headings can also shift suffixes and silently retarget links.
+;; - Offer to refresh generated labels on rename.  Marksman updates the
+;;   fragment but leaves the label unchanged.  Preserve hand-written prose.
+;; - Check same-file and cross-file fragments for missing or ambiguous
+;;   headings.  Marksman can miss stale inline anchors.  Backlinks only
+;;   check which file a saved link points to and skip same-file links.
+;; - Test headings containing emphasis or links against GitHub's anchors.
+;;   This slugger works from Markdown source and can include inline markup
+;;   or link destinations.  Keep existing anchors usable if the rules change.
+;; - Consider showing parent context when duplicate headings produce
+;;   identical labels with URLs hidden.
+;; - Flag projects where Marksman lacks cross-file support.  A .project
+;;   marker alone works for project.el but Marksman may need .marksman.toml.
+
 (defun my-notes--slugify-heading (text)
-  "Convert Markdown heading TEXT into a heading slug."
-  (let* ((lower (downcase (my-notes--clean-heading text)))
+  "Convert cleaned Markdown heading TEXT into a heading slug."
+  (let* ((lower (downcase text))
          (stripped (replace-regexp-in-string "[^[:alnum:] _-]" "" lower)))
     (replace-regexp-in-string " " "-" stripped)))
+
+(defun my-notes--next-slug (text used)
+  "Allocate a unique slug for TEXT in this document's USED table.
+Leave unaddressable headings empty, even when repeated."
+  (let* ((base (my-notes--slugify-heading text))
+         (slug base)
+         (n (gethash base used 0)))
+    (unless (string-empty-p base)
+      ;; Remember the last suffix, but also reserve each individual slug
+      ;; since it can occur literally as a later heading (e.g. Rules-1).
+      (while (gethash slug used)
+        (setq slug (format "%s-%d" base (cl-incf n))))
+      (puthash slug 0 used)
+      (puthash base n used))
+    slug))
+
+(defun my-notes--normalize-slug (slug)
+  "Approximate Marksman's spelling of SLUG for fallback lookup."
+  (let* ((plain (replace-regexp-in-string "_" "" slug))
+         (collapsed (replace-regexp-in-string "-+" "-" plain)))
+    (string-trim collapsed "-" "-")))
 
 (defun my-notes--humanize-stem (file)
   "Derive a readable title from FILE's basename stem."
@@ -167,60 +210,60 @@ Do not assume the target's basename appears literally in an encoded URL."
   (syntax-propertize (point-max))
   (goto-char (point-min)))
 
-(defun my-notes--insert-file-or-buffer (file)
-  "Insert contents of FILE, preferring a live visiting buffer if present."
-  (if-let* ((buf (find-buffer-visiting file)))
-      (insert (with-current-buffer buf
-                (save-restriction
-                  (widen)
-                  (buffer-substring-no-properties (point-min) (point-max)))))
-    (insert-file-contents file)))
+(cl-defstruct my-notes--heading
+  file pos line level text slug note-title)
 
-(defun my-notes--file-headings (file)
-  "Return ATX headings in FILE as a list of `(LINE LEVEL TEXT)'.
-Skips headings inside fenced code blocks and HTML comments, and reads
-from a live visiting buffer when FILE is already open."
-  (with-temp-buffer
-    (my-notes--insert-file-or-buffer file)
-    (goto-char (point-min))
-    (let (headings parsed)
-      (while (re-search-forward "^ \\{0,3\\}\\(#\\{1,6\\}\\)[ \t]+\\(.+\\)$" nil t)
+(defun my-notes--file-headings (source &optional title-only)
+  "Scan ATX headings in SOURCE, a file name or buffer, in document order.
+Prefer live edits, including text outside any narrowing.  Parse a copy so
+that heading discovery and link following use identical Markdown syntax.
+With TITLE-ONLY, stop at the first H1 and skip slug allocation."
+  (let* ((buf (if (bufferp source) source (find-buffer-visiting source)))
+         (file (if (bufferp source) (buffer-file-name source) source))
+         (used (unless title-only (make-hash-table :test #'equal)))
+         (pattern (if title-only "^ \\{0,3\\}\\(#\\)[ \t]+\\(.+\\)$"
+                    "^ \\{0,3\\}\\(#\\{1,6\\}\\)[ \t]+\\(.+\\)$"))
+         (previous 1)
+         (line 1)
+         headings title parsed)
+    (with-temp-buffer
+      (if buf
+          (insert (with-current-buffer buf
+                    (save-restriction
+                      (widen)
+                      (buffer-substring-no-properties (point-min) (point-max)))))
+        (insert-file-contents file))
+      (goto-char (point-min))
+      (while (and (not (and title-only title)) (re-search-forward pattern nil t))
         (let ((pos (match-beginning 0))
               (level (- (match-end 1) (match-beginning 1)))
               (text (my-notes--clean-heading (match-string-no-properties 2))))
+          ;; Only check the text since the last heading for fences/comments.
           (when (and (not parsed)
                      (save-excursion
-                       (goto-char (point-min))
+                       (goto-char previous)
                        (re-search-forward "<!--\\|~~~\\|```" pos t)))
             (save-excursion (my-notes--prepare-markdown))
             (setq parsed t))
+          (cl-incf line (count-lines previous pos))
+          (setq previous pos)
           (unless (or (string-empty-p text)
                       (and parsed (or (markdown-in-comment-p pos)
                                       (markdown-code-block-at-point-p pos))))
-            (push (list (line-number-at-pos pos t) level text) headings))))
-      (nreverse headings))))
+            (when (and (= level 1) (not title))
+              (setq title text))
+            (push (make-my-notes--heading
+                   :file file :pos pos :line line
+                   :level level :text text :slug (and used (my-notes--next-slug text used)))
+                  headings)))))
+    (dolist (heading headings)
+      (setf (my-notes--heading-note-title heading) title))
+    (nreverse headings)))
 
 (defun my-notes--heading-title (file)
   "Return the first nonempty ATX H1 in FILE, ignoring code and comments."
-  (with-temp-buffer
-    (insert-file-contents file)
-    ;; Most files start with a plain title.  Only parse Markdown syntax
-    ;; when a comment or fenced block could precede the title.
-    (let (title parsed)
-      (while (and (not title) (re-search-forward "^ \\{0,3\\}#[ \t]+\\(.+\\)$" nil t))
-        (let ((pos (match-beginning 0))
-              (text (my-notes--clean-heading (match-string-no-properties 1))))
-          (when (and (not parsed)
-                     (save-excursion
-                       (goto-char (point-min))
-                       (re-search-forward "<!--\\|~~~\\|```" pos t)))
-            (save-excursion (my-notes--prepare-markdown))
-            (setq parsed t))
-          (unless (or (string-empty-p text)
-                      (and parsed (or (markdown-in-comment-p pos)
-                                      (markdown-code-block-at-point-p pos))))
-            (setq title text))))
-      title)))
+  (when-let* ((heading (car (my-notes--file-headings file t))))
+    (my-notes--heading-text heading)))
 
 (defun my-notes--preview (files)
   "Preview only known project FILES, never arbitrary minibuffer input."
@@ -283,31 +326,29 @@ when a non-matching name is entered."
       (write-region (point-min) (point-max) file nil 'silent nil 'excl))))
 
 (defun my-notes--goto-anchor (anchor)
-  "Jump to ANCHOR in this buffer, numbering repeated heading slugs."
-  (let ((target (downcase anchor))
-        (used (make-hash-table :test #'equal))
-        found)
-    (save-excursion
-      (goto-char (point-min))
-      (syntax-propertize (point-max))
-      (while (and (not found)
-                  (re-search-forward "^ \\{0,3\\}#\\{1,6\\}[ \t]+\\(.+\\)$" nil t))
-        (let ((pos (match-beginning 0))
-              (text (match-string-no-properties 1)))
-          (unless (or (markdown-code-block-at-point-p pos) (markdown-in-comment-p pos))
-            (let* ((base (my-notes--slugify-heading text))
-                   (slug base)
-                   (n 0))
-              (while (gethash slug used)
-                (setq slug (format "%s-%d" base (cl-incf n))))
-              (puthash slug t used)
-              (when (equal slug target) (setq found pos)))))))
-    (if found
-        (progn (goto-char found)
-               (when (eq (window-buffer) (current-buffer)) (recenter))
-               t)
-      (message "Heading not found: #%s" anchor)
-      nil)))
+  "Jump to ANCHOR using document-wide numbering, even when narrowed.
+Prefer exact slugs.  Only follow a normalized alias if it is unique."
+  (let* ((target (downcase anchor))
+         (headings (my-notes--file-headings (current-buffer)))
+         (exact (and (not (string-empty-p target))
+                     (cl-find target headings :key #'my-notes--heading-slug :test #'equal)))
+         (aliases
+          (unless exact
+            (let ((key (my-notes--normalize-slug target)))
+              (unless (string-empty-p key)
+                (cl-loop for heading in headings
+                         when (equal key (my-notes--normalize-slug
+                                          (my-notes--heading-slug heading)))
+                         collect heading))))))
+    (cond
+     ((cdr aliases) (message "Ambiguous heading: #%s" anchor) nil)
+     ((or exact aliases)
+      (let ((pos (my-notes--heading-pos (or exact (car aliases)))))
+        (unless (and (<= (point-min) pos) (< pos (point-max))) (widen))
+        (goto-char pos)
+        (when (eq (window-buffer) (current-buffer)) (recenter))
+        t))
+     (t (message "Heading not found: #%s" anchor) nil))))
 
 ;;;; Link destinations
 
@@ -399,89 +440,129 @@ Split before decoding so an encoded # or ? remains part of the filename."
          (my-notes--open-note file title))))))
 
 (defun my-notes--collect-headings (root)
-  "Return `(LABEL . XREF-ITEM)' candidates for all Markdown headings in ROOT.
-Each LABEL embeds the heading, note H1 title (when distinct), relative
-path, and line number so `orderless' can filter by note name or heading."
+  "Return `(LABEL . HEADING)' candidates for Markdown headings in ROOT.
+Include the note title, path and line in LABEL for Orderless filtering."
   (cl-loop for rel in (my-notes--project-md-files root)
-           for abs = (expand-file-name rel root)
-           for headings = (my-notes--file-headings abs)
-           for first-h1 = (cl-find 1 headings :key #'cadr)
-           for note-title = (nth 2 first-h1)
-           for first-h1-line = (car first-h1)
+           for headings = (my-notes--file-headings (expand-file-name rel root))
+           for first-h1 = (cl-find 1 headings :key #'my-notes--heading-level)
            append
-           (mapcar
-            (lambda (heading)
-              (pcase-let* ((`(,line ,level ,text) heading)
-                           (hashes (propertize (make-string level ?#) 'face 'shadow))
-                           (context (if (and note-title (not (= line first-h1-line)))
-                                        (format "%s  %s:%d" note-title rel line)
-                                      (format "%s:%d" rel line)))
-                           (label (concat hashes " " text "  "
-                                          (propertize context 'face 'shadow)))
-                           (item (xref-make text (xref-make-file-location abs line 0))))
-                (cons label item)))
-            headings)))
+           (cl-loop for heading in headings
+                    for level = (my-notes--heading-level heading)
+                    for title = (my-notes--heading-note-title heading)
+                    for line = (my-notes--heading-line heading)
+                    for context = (if (and title (not (eq heading first-h1)))
+                                      (format "%s  %s:%d" title rel line)
+                                    (format "%s:%d" rel line))
+                    for label = (concat (propertize (make-string level ?#) 'face 'shadow)
+                                        " " (my-notes--heading-text heading) "  "
+                                        (propertize context 'face 'shadow))
+                    collect (cons label heading))))
 
-(defun my-notes--read-heading (choices)
-  "Select a heading `xref-item' from CHOICES with live preview."
+(defun my-notes--heading-xref (heading)
+  "Build an xref item for HEADING when previewing or jumping."
+  (xref-make (my-notes--heading-text heading)
+             (xref-make-file-location (my-notes--heading-file heading)
+                                      (my-notes--heading-line heading) 0)))
+
+(defun my-notes--read-heading (root &optional prompt)
+  "Select a heading in ROOT with live preview and optional PROMPT."
   (require 'consult)
   (require 'consult-xref)
-  (consult--read choices
-                 :prompt "Project heading: "
-                 :require-match t
-                 :sort nil
-                 :category 'my-note-heading
-                 :history 'my-notes--heading-history
-                 :lookup #'consult--lookup-cdr
-                 :state (consult-xref--preview #'switch-to-buffer)))
+  (let ((choices (my-notes--collect-headings root)))
+    (if (null choices)
+        (progn (message "No Markdown headings in %s" (abbreviate-file-name root)) nil)
+      (let ((preview (consult-xref--preview #'switch-to-buffer)))
+        (consult--read choices
+                       :prompt (or prompt "Project heading: ")
+                       :require-match t
+                       :sort nil
+                       :category 'my-note-heading
+                       :history 'my-notes--heading-history
+                       :lookup #'consult--lookup-cdr
+                       :state (lambda (action heading)
+                                (funcall preview action
+                                         (and heading (my-notes--heading-xref heading)))))))))
 
 ;;;###autoload
 (defun my-notes-find-heading ()
   "Search and jump to a Markdown heading across the current project."
   (interactive)
-  (let* ((root (my-notes--project-root))
-         (choices (my-notes--collect-headings root)))
-    (if (null choices)
-        (message "No Markdown headings in %s" (abbreviate-file-name root))
-      (let ((origin (point-marker))
-            (item (my-notes--read-heading choices)))
-        (xref-pop-to-location item)
-        (unless (and (eq (marker-buffer origin) (current-buffer))
-                     (= (marker-position origin) (point)))
-          (xref-push-marker-stack origin))))))
+  (let ((origin (point-marker)))
+    (when-let* ((heading (my-notes--read-heading (my-notes--project-root))))
+      (xref-pop-to-location (my-notes--heading-xref heading))
+      (unless (and (eq (marker-buffer origin) (current-buffer))
+                   (= (marker-position origin) (point)))
+        (xref-push-marker-stack origin)))))
 
-;;;###autoload
-(defun my-notes-insert-link ()
-  "Insert a relative Markdown link to a project note, wrapping active region."
-  (interactive)
+(defun my-notes--encode-link-target (source target &optional anchor)
+  "Encode the relative path from SOURCE to TARGET and append ANCHOR.
+Use only the fragment for a heading in the same file."
+  (if (and anchor (file-equal-p source target))
+      (concat "#" anchor)
+    (let ((rel (file-relative-name target (file-name-directory source))))
+      (concat (mapconcat #'url-hexify-string (split-string rel "/") "/")
+              (when anchor (concat "#" anchor))))))
+
+(defun my-notes--read-note-link (root source)
+  "Read or create a note in ROOT and return (LABEL . DESTINATION) for SOURCE."
+  (pcase (my-notes--read-note root "Link to note: ")
+    (`(existing . ,file)
+     (cons (or (my-notes--heading-title file) (my-notes--humanize-stem file))
+           (my-notes--encode-link-target source file)))
+    (`(new . ,input)
+     (pcase-let ((`(,file . ,title) (my-notes--resolve-new-path root input)))
+       (when my-notes-create-missing-on-link
+         (my-notes--create-stub file title))
+       (cons title (my-notes--encode-link-target source file))))))
+
+(defun my-notes--read-heading-link (root source)
+  "Select a heading in ROOT and return (LABEL . DESTINATION) for SOURCE."
+  (when-let* ((heading (my-notes--read-heading root "Link to heading: ")))
+    (let* ((file (my-notes--heading-file heading))
+           (text (my-notes--heading-text heading))
+           (slug (my-notes--heading-slug heading))
+           (title (or (my-notes--heading-note-title heading)
+                      (my-notes--humanize-stem file))))
+      (when (string-empty-p slug)
+        (user-error "Heading has no usable anchor: %s" text))
+      (let ((dest (my-notes--encode-link-target source file slug)))
+        (cons (if (or (string-prefix-p "#" dest) (equal title text))
+                  text
+                (concat title my-notes-heading-link-separator text))
+              dest)))))
+
+(defun my-notes--insert-link (reader)
+  "Insert the link returned by READER, using the active region as its label."
   (unless buffer-file-name
     (user-error "Save buffer to a file before inserting a relative link"))
-  (let* ((root (my-notes--project-root))
-         (region-active (use-region-p))
-         (beg (and region-active (region-beginning)))
-         (end (and region-active (region-end)))
-         (region-text (and region-active (buffer-substring-no-properties beg end)))
-         (choice (my-notes--read-note root "Link to note: "))
-         target title)
-    (pcase choice
-      (`(existing . ,file)
-       (setq target file
-             title (or region-text (my-notes--heading-title file) (my-notes--humanize-stem file))))
-      (`(new . ,input)
-       (pcase-let ((`(,file . ,new-title) (my-notes--resolve-new-path root input)))
-         (setq target file
-               title (or region-text new-title))
-         (when my-notes-create-missing-on-link
-           (my-notes--create-stub file new-title)))))
-    (let* ((rel (file-relative-name target (file-name-directory buffer-file-name)))
-           (encoded (mapconcat #'url-hexify-string (split-string rel "/") "/"))
-           (label (replace-regexp-in-string "[][\\\\]" (lambda (s) (concat "\\" s))
-                                            title t t)))
-      (atomic-change-group
-        (when region-active
-          (delete-region beg end)
-          (goto-char beg))
-        (insert (format "[%s](%s)" label encoded))))))
+  (let* ((beg (and (use-region-p) (region-beginning)))
+         (end (and beg (region-end)))
+         (region-text (and beg (buffer-substring-no-properties beg end)))
+         (link (funcall reader (my-notes--project-root) buffer-file-name)))
+    (when link
+      (let ((label (replace-regexp-in-string
+                    "[][\\\\]" (lambda (s) (concat "\\" s)) (or region-text (car link)) t t)))
+        (atomic-change-group
+          (when beg
+            (delete-region beg end)
+            (goto-char beg))
+          (insert (format "[%s](%s)" label (cdr link))))))))
+
+;;;###autoload
+(defun my-notes-insert-heading-link ()
+  "Link to a project heading, wrapping the active region when present.
+Always include the heading anchor, even for the note's primary title."
+  (interactive)
+  (my-notes--insert-link #'my-notes--read-heading-link))
+
+;;;###autoload
+(defun my-notes-insert-link (&optional heading)
+  "Link to a project note, wrapping the active region when present.
+With prefix argument HEADING, call `my-notes-insert-heading-link'."
+  (interactive "P")
+  (if heading
+      (my-notes-insert-heading-link)
+    (my-notes--insert-link #'my-notes--read-note-link)))
 
 ;;;###autoload
 (defun my-notes-ripgrep ()

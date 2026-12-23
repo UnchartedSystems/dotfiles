@@ -101,11 +101,43 @@ tell application "Helium" to activate'
 
 cmd-ctrl-alt-p = 'exec-and-forget /Applications/Zen.app/Contents/MacOS/zen --new-window about:blank'
 
-# Ghostty
-cmd-ctrl-alt-t = 'exec-and-forget open -n /Applications/Ghostty.app'
+# Ask Rex first. Retry locally on error or if no window appears.
+cmd-ctrl-alt-t = '''exec-and-forget rex_window_count() {
+    ~/.local/bin/aerospace list-windows --monitor all --app-bundle-id com.superlogical.rex --count
+}
+
+if before=$(rex_window_count); then
+    if [ "$before" = 0 ]; then
+        /usr/bin/open /Applications/Rex.app
+    else
+        ~/.local/bin/rex -C "Mac Air" --autostart=false --timeout 400ms do client.window.new
+    fi
+    result=$?
+
+    # Only give a successful request time to register. Check errors immediately.
+    if [ "$result" = 0 ]; then /bin/sleep 0.25; fi
+    if after=$(rex_window_count); then
+        [ "$after" -gt "$before" ] && exit 0
+    elif [ "$result" = 0 ]; then
+        exit 0
+    fi
+fi
+
+/usr/bin/osascript -e 'tell application "/Applications/Rex.app"
+    perform "client.window.new"
+    activate
+end tell'
+'''
 
 # Emacs
 cmd-ctrl-alt-g = 'exec-and-forget fish -c "ec"'
+
+# Finder
+cmd-ctrl-alt-y = '''exec-and-forget /usr/bin/osascript -e 'tell application "/System/Library/CoreServices/Finder.app"
+    make new Finder window to home
+    activate
+end tell'
+'''
 
 # All possible commands: https://nikitabobko.github.io/AeroSpace/commands
 # See: https://nikitabobko.github.io/AeroSpace/commands#exec-and-forget
@@ -124,9 +156,12 @@ cmd-ctrl-alt-g = 'exec-and-forget fish -c "ec"'
 
 
 # See: https://nikitabobko.github.io/AeroSpace/commands#close
-# Use plain `close` for Emacs: `--quit-if-last-window` calls NSRunningApplication.terminate(),
-# which hits a missing event-loop wakeup in GNU Emacs's `-[EmacsApp terminate:]` (and kills the daemon).
-cmd-ctrl-alt-esc = 'test %{app-bundle-id} = org.gnu.Emacs && close || close --quit-if-last-window'
+# Keep the Rex client available for Remote Control and the Emacs daemon running.
+# The grouped `|| true` prevents a second close attempt if the first one fails.
+cmd-ctrl-alt-esc = """
+    test-not %{app-bundle-id} = org.gnu.Emacs && \
+    test-not %{app-bundle-id} = com.superlogical.rex && \
+    (close --quit-if-last-window || true) || close"""
 
 # See: https://nikitabobko.github.io/AeroSpace/commands#layout
 cmd-ctrl-alt-slash = 'layout tiles horizontal vertical'

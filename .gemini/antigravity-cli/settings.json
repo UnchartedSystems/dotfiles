@@ -19,7 +19,8 @@
       "command(playwright-cli)",
       "command(pnpm exec playwright-cli)",
       "mcp(clojure-mcp/list_nrepl_ports)",
-      "mcp(clojure-mcp/clojure_eval)"
+      "mcp(clojure-mcp/clojure_eval)",
+      "command(rex)"
     ],
     "deny": [
       "read_file(/Users/dan/.ssh)",
@@ -37,6 +38,7 @@
     "/Users/dan/code/actuate",
     "/Users/dan/.config/aerospace",
     "/Users/dan",
-    "/Users/dan/.config/fish"
+    "/Users/dan/.config/fish",
+    "/Users/dan/.local/bin"
   ]
 }

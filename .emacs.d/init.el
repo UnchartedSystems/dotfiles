@@ -373,6 +373,9 @@
    (majutsu-refresh-buffer . my/diff-hl-refresh-visible-buffers))
   :custom
   (diff-hl-disable-on-remote t)
+  ;; diff-hl matches exact major modes, including the read-only variants.
+  (diff-hl-global-modes '(not image-mode markdown-mode gfm-mode
+                              markdown-view-mode gfm-view-mode))
   :config
   (diff-hl-flydiff-mode 1))
 
@@ -408,24 +411,8 @@
   :custom
   (eglot-autoshutdown t))
 
-(defun my/markdown-refresh-margins ()
-  "Recalculate wrapping in every window showing this Markdown buffer."
-  (when visual-fill-column-mode
-    (dolist (window (get-buffer-window-list nil nil t))
-      (with-selected-window window
-        (visual-fill-column-adjust)))))
-
-(defun my/markdown-visual-fill ()
-  "Keep the Markdown text area centered as the font size changes."
-  ;; Emacs 29+ already accounts for zoom in `window-width' with `remap'.
-  ;; Applying the scale factor again makes wrapping depend on window size.
-  (setq-local visual-fill-column-adjust-for-text-scale (< emacs-major-version 29))
-  (add-hook 'text-scale-mode-hook #'my/markdown-refresh-margins nil t)
-  (visual-fill-column-mode 1))
-
 (use-package markdown-mode
   :mode ("\\.md\\'" . gfm-mode)
-  :hook (markdown-mode . my/markdown-visual-fill)
   :custom
   (markdown-header-scaling t)
   (markdown-fontify-code-blocks-natively t)
@@ -467,6 +454,10 @@
   :custom
   (visual-fill-column-width 66)
   (visual-fill-column-center-text t))
+
+(use-package my-markdown-fill
+  :ensure nil
+  :hook (markdown-mode . my/markdown-visual-fill))
 
 (use-package jinx
   :hook (markdown-mode . jinx-mode))

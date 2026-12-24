@@ -427,10 +427,15 @@
   :config
   (setq markdown-command
         (or (executable-find "pandoc")
-            (executable-find "markdown_py-3.14")
-            (and (file-executable-p "/opt/local/bin/markdown_py-3.14")
-                 "/opt/local/bin/markdown_py-3.14")
+            (when-let* ((python-markdown
+                         (or (executable-find "markdown_py-3.14")
+                             (executable-find "/opt/local/bin/markdown_py-3.14"))))
+              (list python-markdown "-x" "tables"))
             "markdown")))
+
+;; The display-only companion ships alongside the table rewriting library.
+(use-package markdown-table-wrap
+  :defer t)
 
 (use-package my-notes
   :ensure nil
@@ -457,6 +462,7 @@
 
 (use-package my-markdown-fill
   :ensure nil
+  :commands (my/markdown-toggle-table my/markdown-wide-mode)
   :hook (markdown-mode . my/markdown-visual-fill))
 
 (use-package jinx

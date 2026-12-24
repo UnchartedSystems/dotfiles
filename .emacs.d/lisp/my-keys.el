@@ -366,6 +366,8 @@ Each entry has the form (KEY COMMAND LABEL [:replace OLD-COMMAND]).")
   "b" 'my-notes-backlinks
   "x" 'markdown-toggle-gfm-checkbox
   "d" 'markdown-do
+  "t" 'my/markdown-toggle-table
+  "w" 'my/markdown-wide-mode
   "u" 'markdown-toggle-url-hiding
   "m" 'markdown-toggle-markup-hiding
   "i" 'markdown-toggle-inline-images)

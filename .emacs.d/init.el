@@ -920,7 +920,7 @@ With prefix argument FORCE, bypass the guard without adding a parser."
   :config
   (add-to-list 'corfu-margin-formatters #'nerd-icons-corfu-formatter))
 
-(set-face-attribute 'default nil :height 160)
+(set-face-attribute 'default nil :height 175)
 
 ;;;; Files & Directories
 

@@ -22,6 +22,7 @@
 (defvar ghostel-semi-char-mode-map)
 (defvar isearch-mode-map)
 (defvar jinx-mode-map)
+(defvar meow-char-thing-table)
 (defvar my/dirvish--hint-tiers-cache)
 (defvar project-prefix-map)
 (defvar project-switch-commands)
@@ -33,6 +34,7 @@
 (declare-function meow-leader-define-key "meow-helpers" (&rest keybinds))
 (declare-function meow-motion-define-key "meow-helpers" (&rest keybinds))
 (declare-function meow-normal-define-key "meow-helpers" (&rest keybinds))
+(declare-function meow-thing-register "meow-thing" (thing inner bounds))
 (declare-function windmove-default-keybindings "windmove" (&optional modifier))
 
 ;;;; Discovery & Editing Helpers
@@ -400,8 +402,57 @@ Each entry has the form (KEY COMMAND LABEL [:replace OLD-COMMAND]).")
 
 ;;;; Meow States (Leader / Motion / Normal)
 
+(defun my/keys--quote-bounds (delimiter inner)
+  "Find a DELIMITER pair enclosing point or the active region on this line.
+With INNER non-nil, exclude the quotes and return nil for an empty pair.
+Match literal characters independently of the major mode's string syntax."
+  (save-match-data
+    (save-excursion
+      (let* ((region (use-region-p))
+             (beg (if region (region-beginning) (point)))
+             (end (if region (region-end) (1+ (point))))
+             (bol (line-beginning-position))
+             (eol (line-end-position))
+             (token (char-to-string delimiter))
+             open close)
+        ;; Pair from the left so the gap between two strings never matches.
+        (goto-char bol)
+        (while (and (not close) (search-forward token eol t))
+          (let ((pos (1- (point))))
+            (unless (or (save-excursion
+                          (goto-char pos)
+                          (cl-oddp (skip-chars-backward "\\\\" bol)))
+                        ;; Ignore apostrophes inside words such as don't.
+                        (and (eq delimiter ?') (> pos bol)
+                             (save-excursion
+                               (goto-char (1- pos))
+                               (looking-at-p "[[:alnum:]]'[[:alnum:]]"))))
+              (cond ((null open) (setq open pos))
+                    ((< pos beg) (setq open nil))
+                    (t (setq close pos))))))
+        (when (and close (<= open beg) (<= end (1+ close)))
+          (if inner
+              (when (< (1+ open) close) (cons (1+ open) close))
+            (cons open (1+ close))))))))
+
+(defun my/keys--register-quote-things ()
+  "Add literal quote selectors alongside Meow's syntax-aware string object."
+  ;; Clear the old double-quote shortcut and help entry on reload.
+  (when (eq (alist-get ?\" meow-char-thing-table) 'double-quote)
+    (setf (alist-get ?\" meow-char-thing-table nil t) nil))
+  (dolist (entry '((?' . single-quote)
+                   ;; (?\" . double-quote)
+                   (?` . backtick)))
+    (let ((delimiter (car entry))
+          (thing (cdr entry)))
+      (meow-thing-register thing
+                           (lambda () (my/keys--quote-bounds delimiter t))
+                           (lambda () (my/keys--quote-bounds delimiter nil)))
+      (setf (alist-get delimiter meow-char-thing-table) thing))))
+
 (defun my/keys-setup-meow ()
   "Configure Meow leader, motion, and normal state keybindings."
+  (my/keys--register-quote-things)
   (meow-leader-define-key
    '("a" . my/leader-active-buffer-map)
    '("d" . my/leader-dev-map)

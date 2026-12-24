@@ -468,6 +468,19 @@
 (use-package jinx
   :hook (markdown-mode . jinx-mode))
 
+(dolist (cmd '(my/jinx-add-word
+               my/jinx-remove-word
+               my/jinx-open-dictionary
+               my/jinx-reload-dictionary))
+  (autoload cmd "my-jinx" nil t))
+
+(use-package my-jinx
+  :ensure nil
+  :after jinx
+  :demand t
+  :config
+  (my/jinx-setup))
+
 ;; Avy
 (defun my/avy-goto-delimiter ()
   (interactive)

@@ -1,0 +1,163 @@
+;;; my-home-test.el --- Mission Control project management tests -*- lexical-binding: t; -*-
+
+;; From ~/.emacs.d:
+;; emacs -Q --batch \
+;;   --eval '(dolist (d (directory-files "elpaca/builds" t "^[^.]")) (add-to-list (quote load-path) d))' \
+;;   -L lisp -l test/my-home-test.el -f ert-run-tests-batch-and-exit
+
+(require 'ert)
+(require 'cl-lib)
+(require 'my-home)
+
+(defmacro my-home-test--with-env (&rest body)
+  "Run BODY with isolated project list, home buffer, and fake HOME directory."
+  (declare (indent 0))
+  `(let* ((tmp (file-name-as-directory (file-truename (make-temp-file "home-test-" t))))
+          (home (file-name-as-directory (expand-file-name "fakehome" tmp)))
+          (process-environment (cons (concat "HOME=" (directory-file-name home))
+                                     process-environment))
+          (abbreviated-home-dir nil)
+          (project-list-file (expand-file-name "project-list.el" tmp))
+          (project--list nil)
+          (project-vc-extra-root-markers '(".project"))
+          (project-list-exclude nil)
+          (my-home-buffer-name "*home-test*")
+          (my-home-vcs-async nil)
+          (my-home--vcs-cache (make-hash-table :test #'equal)))
+     (make-directory home t)
+     (unwind-protect
+         (progn ,@body)
+       (when-let* ((buf (get-buffer my-home-buffer-name)))
+         (kill-buffer buf))
+       (delete-directory tmp t))))
+
+(ert-deftest my-home-forget-abbreviated-home-project ()
+  "Pressing `D' in `*home*' forgets a project stored with `~/' in `project--list'."
+  (my-home-test--with-env
+    (let ((proj (file-name-as-directory (expand-file-name "Notes" home))))
+      (make-directory proj t)
+      (write-region "" nil (expand-file-name ".project" proj) nil 'silent)
+      (project-remember-project (project-current nil proj))
+      ;; Confirm `project.el' stored the abbreviated `~/' form.
+      (should (equal (project-known-project-roots) '("~/Notes/")))
+      (with-current-buffer (my-home-open)
+        (should (equal (my-home--project-at-point) proj))
+        (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
+          (my-home-delete-at-point))
+        (should (null (project-known-project-roots)))
+        (should (null (my-home--known-projects)))))))
+
+(ert-deftest my-home-add-project-existing-and-new-marker ()
+  "`my-home-add-project' remembers existing projects and can create `.project'."
+  (my-home-test--with-env
+    (let ((existing (file-name-as-directory (expand-file-name "Notes" home)))
+          (plain (file-name-as-directory (expand-file-name "Plain" home))))
+      (make-directory existing t)
+      (make-directory plain t)
+      (write-region "" nil (expand-file-name ".project" existing) nil 'silent)
+      (with-current-buffer (my-home-open)
+        (my-home-add-project existing)
+        (should (member "~/Notes/" (project-known-project-roots)))
+        (should (string-search "Notes" (buffer-string)))
+        (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
+          (my-home-add-project plain))
+        (should (file-exists-p (expand-file-name ".project" plain)))
+        (should (member "~/Plain/" (project-known-project-roots)))
+        (should (string-search "Plain" (buffer-string)))))))
+
+(ert-deftest my-home-ret-opens-project-switch-and-o-unbound ()
+  "RET on a project opens `project-switch-project', and `o' is unbound."
+  (should-not (keymap-lookup my-home-mode-map "o"))
+  (my-home-test--with-env
+    (let ((proj (file-name-as-directory (expand-file-name "Notes" home)))
+          called-dir)
+      (make-directory proj t)
+      (write-region "" nil (expand-file-name ".project" proj) nil 'silent)
+      (project-remember-project (project-current nil proj))
+      (with-current-buffer (my-home-open)
+        (should (equal (my-home--project-at-point) proj))
+        (cl-letf (((symbol-function 'project-switch-project)
+                   (lambda (dir) (setq called-dir dir))))
+          (my-home-open-at-point))
+        (should (equal called-dir proj))))))
+
+(ert-deftest my-home-project-notes-bindings ()
+  "`n', `N', and `h' run note commands in the project at point; `H' runs `describe-mode'."
+  (should (eq (keymap-lookup my-home-mode-map "n") #'my-home-project-notes))
+  (should (eq (keymap-lookup my-home-mode-map "N") #'my-home-project-notes-ripgrep))
+  (should (eq (keymap-lookup my-home-mode-map "h") #'my-home-project-notes-heading))
+  (should (eq (keymap-lookup my-home-mode-map "H") #'describe-mode))
+  (my-home-test--with-env
+    (let ((proj (file-name-as-directory (expand-file-name "Notes" home)))
+          find-dir
+          rg-dir
+          heading-dir)
+      (make-directory proj t)
+      (write-region "" nil (expand-file-name ".project" proj) nil 'silent)
+      (project-remember-project (project-current nil proj))
+      (with-current-buffer (my-home-open)
+        (should (eq (local-key-binding "h") #'my-home-project-notes-heading))
+        (should (eq (local-key-binding "H") #'describe-mode))
+        (cl-letf (((symbol-function 'my-notes-find)
+                   (lambda () (setq find-dir default-directory)))
+                  ((symbol-function 'my-notes-ripgrep)
+                   (lambda () (setq rg-dir default-directory)))
+                  ((symbol-function 'my-notes-find-heading)
+                   (lambda () (setq heading-dir default-directory))))
+          (my-home-project-notes)
+          (my-home-project-notes-ripgrep)
+          (my-home-project-notes-heading))
+        (should (equal find-dir proj))
+        (should (equal rg-dir proj))
+        (should (equal heading-dir proj))))))
+
+(ert-deftest my-home-jump-candidates-only-actionable-items ()
+  "`my-home--jump-candidates' labels only visible actionable sections."
+  (should (eq (keymap-lookup my-home-mode-map ";") #'my-home-jump))
+  (my-home-test--with-env
+    (let ((proj (file-name-as-directory (expand-file-name "Notes" home)))
+          (recentf-list nil)
+          (my-home-quick-actions '(("Scratch buffer" "nf-cod-edit" scratch-buffer))))
+      (make-directory proj t)
+      (write-region "" nil (expand-file-name ".project" proj) nil 'silent)
+      (project-remember-project (project-current nil proj))
+      (with-current-buffer (my-home-open)
+        ;; Expand the project so its non-actionable path line becomes visible.
+        (magit-section-show (magit-current-section))
+        (let* ((cands (my-home--jump-candidates (point-min) (point-max)))
+               (lines (mapcar (lambda (c)
+                                (save-excursion
+                                  (goto-char (car c))
+                                  (string-trim
+                                   (buffer-substring-no-properties
+                                    (line-beginning-position)
+                                    (line-end-position)))))
+                              cands)))
+          ;; Should include the project row and quick action, not banner, group
+          ;; headings, blank lines, or the expanded project path line.
+          (should (= (length lines) 2))
+          (should (string-search "Notes" (nth 0 lines)))
+          (should (string-search "Scratch buffer" (nth 1 lines))))))))
+
+(ert-deftest my-home-header-line-responsive ()
+  "`my-home--header-line' selects the widest tier fitting the available width."
+  (let ((xwide (my-home--header-line 130))
+        (wide (my-home--header-line 120))
+        (std  (my-home--header-line 80))
+        (narrow (my-home--header-line 50))
+        (tiny (my-home--header-line 30)))
+    (should (<= (string-width xwide) 130))
+    (should (<= (string-width wide) 120))
+    (should (<= (string-width std) 80))
+    (should (<= (string-width narrow) 50))
+    (should (<= (string-width tiny) 30))
+    (should (string-search "h headings" xwide))
+    (should (string-search "g refresh" wide))
+    (should (string-search "n/N notes" std))
+    (should (string-search "; jump" std))
+    (should (string-search "n/N notes" narrow))
+    (should-not (string-search "v vcs" narrow))
+    (should (string-search "; jump" tiny))))
+
+(provide 'my-home-test)
+;;; my-home-test.el ends here

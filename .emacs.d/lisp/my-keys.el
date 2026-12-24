@@ -370,7 +370,9 @@ Each entry has the form (KEY COMMAND LABEL [:replace OLD-COMMAND]).")
   "w" 'my/markdown-wide-mode
   "u" 'markdown-toggle-url-hiding
   "m" 'markdown-toggle-markup-hiding
-  "i" 'markdown-toggle-inline-images)
+  "i" 'markdown-toggle-inline-images
+  "a" 'my/jinx-add-word
+  "c" 'jinx-correct)
 
 (defvar-keymap my/leader-search-map
   :prefix 'my/leader-search-map

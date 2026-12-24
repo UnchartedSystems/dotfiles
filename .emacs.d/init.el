@@ -408,9 +408,24 @@
   :custom
   (eglot-autoshutdown t))
 
+(defun my/markdown-refresh-margins ()
+  "Recalculate wrapping in every window showing this Markdown buffer."
+  (when visual-fill-column-mode
+    (dolist (window (get-buffer-window-list nil nil t))
+      (with-selected-window window
+        (visual-fill-column-adjust)))))
+
+(defun my/markdown-visual-fill ()
+  "Keep the Markdown text area centered as the font size changes."
+  ;; Emacs 29+ already accounts for zoom in `window-width' with `remap'.
+  ;; Applying the scale factor again makes wrapping depend on window size.
+  (setq-local visual-fill-column-adjust-for-text-scale (< emacs-major-version 29))
+  (add-hook 'text-scale-mode-hook #'my/markdown-refresh-margins nil t)
+  (visual-fill-column-mode 1))
+
 (use-package markdown-mode
   :mode ("\\.md\\'" . gfm-mode)
-  :hook (markdown-mode . visual-fill-column-mode)
+  :hook (markdown-mode . my/markdown-visual-fill)
   :custom
   (markdown-header-scaling t)
   (markdown-fontify-code-blocks-natively t)
@@ -450,7 +465,7 @@
 (use-package visual-fill-column
   :defer t
   :custom
-  (visual-fill-column-width 75)
+  (visual-fill-column-width 66)
   (visual-fill-column-center-text t))
 
 (use-package jinx
@@ -905,7 +920,7 @@ With prefix argument FORCE, bypass the guard without adding a parser."
   :config
   (add-to-list 'corfu-margin-formatters #'nerd-icons-corfu-formatter))
 
-(set-face-attribute 'default nil :height 180)
+(set-face-attribute 'default nil :height 160)
 
 ;;;; Files & Directories
 

@@ -1,0 +1,7 @@
+# This is Git's per-user configuration file.
+[user]
+	name = Uncharted Systems
+	email = dan@uncharted.systems
+# Please adapt and uncomment the following lines:
+#	name = Dan Whitaker
+#	email = dan@uncharted.systems

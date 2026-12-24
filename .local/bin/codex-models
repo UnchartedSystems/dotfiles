@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -o pipefail
+
+codex debug models | jq -r '
+  .models[]
+  | select(.visibility == "list")
+  | [.slug, (.supported_reasoning_levels | map(.effort) | join(" "))]
+  | @tsv
+'

@@ -14,6 +14,8 @@
       "write_file(/Users/dan/.clojure_history)",
       "write_file(/Users/dan/Library/pnpm)",
       "write_file(/Users/dan/Library/Caches/ms-playwright)",
+      "command(codex exec --sandbox read-only)",
+      "command(codex-models)",
       "command(pnpm exec playwright test)",
       "command(pnpm exec playwright install)",
       "command(playwright-cli)",

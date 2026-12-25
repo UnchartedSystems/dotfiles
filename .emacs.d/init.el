@@ -118,21 +118,12 @@
 (use-package savehist
   :ensure nil
   :custom
-  (savehist-additional-variables '(corfu-history))
+  (savehist-additional-variables '(corfu-history search-ring regexp-search-ring))
   :init
   (savehist-mode 1))
 
-(defun my/enable-corfu-once ()
-  "Enable Corfu global modes on first file, insert mode, or minibuffer."
-  (remove-hook 'meow-insert-enter-hook #'my/enable-corfu-once)
-  (remove-hook 'find-file-hook #'my/enable-corfu-once)
-  (remove-hook 'minibuffer-setup-hook #'my/enable-corfu-once)
-  (global-corfu-mode 1)
-  (corfu-history-mode 1)
-  (corfu-popupinfo-mode 1))
-
 (use-package corfu
-  :defer t
+  :demand t
   :custom
   (corfu-cycle t)
   (corfu-popupinfo-delay '(0.5 . 0.2))
@@ -140,9 +131,10 @@
   (meow-insert-exit . corfu-quit)
   :init
   (setq tab-always-indent 'complete)
-  (add-hook 'meow-insert-enter-hook #'my/enable-corfu-once)
-  (add-hook 'find-file-hook #'my/enable-corfu-once)
-  (add-hook 'minibuffer-setup-hook #'my/enable-corfu-once))
+  :config
+  (global-corfu-mode 1)
+  (corfu-history-mode 1)
+  (corfu-popupinfo-mode 1))
 
 ;; Remembers cursor position in closed files
 (use-package saveplace
@@ -164,6 +156,7 @@
   (recentf-mode 1))
 
 (use-package orderless
+  :defer t
   :custom
   (completion-styles '(orderless basic))
   (completion-category-defaults nil)
@@ -207,6 +200,8 @@
 (use-package xref
   :ensure nil
   :defer t
+  :custom
+  (xref-search-program 'ripgrep)
   :config
   (advice-add #'xref-edit-save-changes :after #'my/xref-edit-restore-meow-motion))
 
@@ -309,8 +304,8 @@
   (cider-repl-display-help-banner nil)
   (cider-repl-pop-to-buffer-on-connect nil)
   (cider-save-file-on-load t)
-  (cider-use-overlays t)
-  (cider-overlays-use-font-lock t))
+  (cider-eval-result-display 'overlay)
+  (cider-eval-result-font-lock 'clojure))
 
 (defun my/cider-clear-repl ()
   "Clear the associated REPL, including when invoked from Clojure source."
@@ -337,6 +332,7 @@
   :ensure nil
   :defer t
   :custom
+  (vc-handled-backends '(JJ Git))
   (vc-allow-async-diff t)
   (vc-async-checkin t))
 
@@ -353,11 +349,13 @@
 (defun my/diff-hl-update ()
   "Refresh `diff-hl' indicators in the current buffer."
   (interactive)
-  (diff-hl-update))
+  (if (bound-and-true-p diff-hl-mode)
+      (diff-hl-update)
+    (user-error "Diff-hl mode is not active in this buffer")))
 
 (defun my/diff-hl-refresh-visible-buffers ()
-  "Refresh `diff-hl' in visible file-visiting buffers after Majutsu updates."
-  (dolist (win (window-list nil 'no-minibuf))
+  "Refresh `diff-hl' in visible file-visiting buffers across all frames."
+  (dolist (win (window-list-1 nil 'no-minibuf t))
     (with-current-buffer (window-buffer win)
       (when (and (bound-and-true-p diff-hl-mode)
                  buffer-file-name)
@@ -385,7 +383,7 @@
 
 (use-package flymake
   :ensure nil
-  :defer t
+  :commands (flymake-show-project-diagnostics)
   :custom
   (flymake-show-diagnostics-at-end-of-line 'short))
 
@@ -423,10 +421,7 @@
   (markdown-fontify-whole-heading-line t)
   (markdown-hide-urls t)
   (markdown-url-compose-char ?…)
-  (markdown-enable-wiki-links t)
-  (markdown-wiki-link-alias-first nil)
-  (markdown-wiki-link-search-type '(sub-directories))
-  (markdown-wiki-link-fontify-missing t)
+  (markdown-enable-wiki-links nil)
   (markdown-max-image-size '(600 . 400))
   :config
   (setq markdown-command
@@ -907,10 +902,8 @@ With prefix argument FORCE, bypass the guard without adding a parser."
 
 (use-package winner
   :ensure nil
-  :defer t
   :init
-  (add-hook 'emacs-startup-hook
-            (lambda () (run-with-idle-timer 0.5 nil #'winner-mode 1))))
+  (winner-mode 1))
 
 ;;;; Themes & Fonts
 
@@ -922,9 +915,7 @@ With prefix argument FORCE, bypass the guard without adding a parser."
 
 (use-package nerd-icons-completion
   :after (marginalia nerd-icons)
-  :demand t
   :config
-  (nerd-icons-completion-mode 1)
   (add-hook 'marginalia-mode-hook
             #'nerd-icons-completion-marginalia-setup)
   (nerd-icons-completion-marginalia-setup))
@@ -969,18 +960,32 @@ With prefix argument FORCE, bypass the guard without adding a parser."
   (dired-recursive-copies 'always)
   (dired-recursive-deletes 'top))
 
+(defvar-local my/dirvish--marked-cache nil
+  "Cached (TICK . COUNT) of marked entries for the current Dired buffer.")
+
+(defun my/dirvish--buffer-marked-count ()
+  "Return marked file count for the current Dired buffer, cached by tick."
+  (let ((tick (buffer-chars-modified-tick)))
+    (if (and my/dirvish--marked-cache
+             (eql (car my/dirvish--marked-cache) tick))
+        (cdr my/dirvish--marked-cache)
+      (let ((regexp (dired-marker-regexp))
+            (count 0))
+        (save-excursion
+          (goto-char (point-min))
+          (while (re-search-forward regexp nil t)
+            (setq count (1+ count))))
+        (setq my/dirvish--marked-cache (cons tick count))
+        count))))
+
 (defun my/dirvish--marked-count ()
   "Return total number of marked files across all live Dired buffers."
-  (let ((regexp (dired-marker-regexp))
-        (count 0))
+  (let ((count 0))
     (dolist (buf (buffer-list))
       (when (buffer-live-p buf)
         (with-current-buffer buf
           (when (derived-mode-p 'dired-mode)
-            (save-excursion
-              (goto-char (point-min))
-              (while (re-search-forward regexp nil t)
-                (setq count (1+ count))))))))
+            (setq count (+ count (my/dirvish--buffer-marked-count)))))))
     count))
 
 (defun my/dirvish-unmark-all-buffers ()
@@ -1202,7 +1207,7 @@ Cleared by `my/keys-setup-dirvish' whenever Dirvish keybindings are updated.")
 
 (use-package project
   :ensure nil
-  :defer t
+  :commands (project-remember-projects-under)
   :init
   (add-hook 'find-file-hook #'my/project-auto-remember)
   :custom
@@ -1255,15 +1260,19 @@ Cleared by `my/keys-setup-dirvish' whenever Dirvish keybindings are updated.")
   (column-number-mode 1)
   (delete-selection-mode 1)
   (context-menu-mode 1)
+  (repeat-mode 1)
   :custom
   ;; UI & display
   (line-spacing 1)
   (x-underline-at-descent-line nil)
   (indicate-buffer-boundaries 'left)
   (display-line-numbers-width 3)
+  (redisplay-skip-fontification-on-input t)
   (switch-to-buffer-obey-display-actions t)
   (kill-buffer-quit-windows t)
   ;; Editing & files
+  (save-interprogram-paste-before-kill t)
+  (kill-do-not-save-duplicates t)
   (text-mode-ispell-word-completion nil)
   (sentence-end-double-space nil)
   (apropos-do-all t)
@@ -1274,8 +1283,7 @@ Cleared by `my/keys-setup-dirvish' whenever Dirvish keybindings are updated.")
   (delete-by-moving-to-trash t))
 
 (defun my/post-init-finalize ()
-  "Enable post-startup settings and load `custom-file'."
-  (setq load-prefer-newer t)
+  "Load `custom-file' after Elpaca finishes initialization."
   (when (and custom-file (file-exists-p custom-file))
     (load custom-file 'noerror 'nomessage)))
 

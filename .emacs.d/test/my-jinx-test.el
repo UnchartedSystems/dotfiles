@@ -232,5 +232,32 @@
          (status (call-process emacs nil nil nil "-Q" "--batch" "--eval" script)))
     (should (= status 0))))
 
+(ert-deftest my-jinx-remote-guard-and-stamp-skip ()
+  (my-jinx-test--with-dict "alpha\n"
+    ;; Comparing a remote path to the local dictionary must not invoke TRAMP handlers.
+    (let ((file-name-handler-alist
+           (cons (cons "\\`/fake-remote:"
+                       (lambda (op &rest args)
+                         (if (eq op 'file-remote-p)
+                             "/fake-remote:"
+                           (error "Unexpected remote file op %S on %S" op args))))
+                 file-name-handler-alist)))
+      (should-not (my/jinx--same-file-p "/fake-remote:/tmp/foo.md" file)))
+    ;; `my/jinx--on-jinx-mode' skips reloading when the file stamp is unchanged.
+    (let ((reloads 0)
+          (jinx-mode t))
+      (cl-letf (((symbol-function 'my/jinx--read-file)
+                 (let ((orig (symbol-function 'my/jinx--read-file)))
+                   (lambda (f)
+                     (setq reloads (1+ reloads))
+                     (funcall orig f)))))
+        (my/jinx--on-jinx-mode)
+        (should (= reloads 0))
+        ;; Modifying the file on disk triggers a reload on next activation.
+        (let ((coding-system-for-write 'utf-8-unix))
+          (with-temp-file file (insert "alpha\nbeta\n")))
+        (my/jinx--on-jinx-mode)
+        (should (= reloads 1))))))
+
 (provide 'my-jinx-test)
 ;;; my-jinx-test.el ends here

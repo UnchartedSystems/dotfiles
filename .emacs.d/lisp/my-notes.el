@@ -234,6 +234,12 @@ With TITLE-ONLY, stop at the first H1 and skip slug allocation."
                       (buffer-substring-no-properties (point-min) (point-max)))))
         (insert-file-contents file))
       (goto-char (point-min))
+      ;; Skip leading YAML frontmatter so `# comments' inside it are not headings.
+      (when (looking-at "\\`---[ \t]*\r?\n\\(?:.*\n\\)*?\\(?:---\\|\\.\\.\\.\\)[ \t]*\\(?:\r?\n\\|\\'\\)")
+        (let ((fm-end (match-end 0)))
+          (cl-incf line (count-lines previous fm-end))
+          (setq previous fm-end)
+          (goto-char fm-end)))
       (while (and (not (and title-only title)) (re-search-forward pattern nil t))
         (let ((pos (match-beginning 0))
               (level (- (match-end 1) (match-beginning 1)))
@@ -497,7 +503,9 @@ Include the note title, path and line in LABEL for Orderless filtering."
 (defun my-notes--encode-link-target (source target &optional anchor)
   "Encode the relative path from SOURCE to TARGET and append ANCHOR.
 Use only the fragment for a heading in the same file."
-  (if (and anchor (file-equal-p source target))
+  (if (and anchor
+           (or (equal (expand-file-name source) (expand-file-name target))
+               (file-equal-p source target)))
       (concat "#" anchor)
     (let ((rel (file-relative-name target (file-name-directory source))))
       (concat (mapconcat #'url-hexify-string (split-string rel "/") "/")
@@ -535,6 +543,7 @@ Use only the fragment for a heading in the same file."
   "Insert the link returned by READER, using the active region as its label."
   (unless buffer-file-name
     (user-error "Save buffer to a file before inserting a relative link"))
+  (barf-if-buffer-read-only)
   (let* ((beg (and (use-region-p) (region-beginning)))
          (end (and beg (region-end)))
          (region-text (and beg (buffer-substring-no-properties beg end)))

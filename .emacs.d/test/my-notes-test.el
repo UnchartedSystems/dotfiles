@@ -500,4 +500,31 @@
       (should-not (buffer-modified-p))
       (should-not (car xref--history)))))
 
+(ert-deftest my-notes-yaml-frontmatter-unsaved-and-readonly ()
+  (my-notes-test--project
+    ;; 1. Leading YAML frontmatter `# comments' are ignored and line numbers stay exact.
+    (let ((fm (my-notes-test--write
+               "fm.md"
+               "---\n# comment\ntitle: Example\n---\n\n# Actual Title\n## Section\n")))
+      (should (equal (my-notes--heading-title fm) "Actual Title"))
+      (let ((hs (my-notes--file-headings fm)))
+        (should (equal (mapcar #'my-notes--heading-text hs) '("Actual Title" "Section")))
+        (should (equal (mapcar #'my-notes--heading-line hs) '(6 7)))))
+    ;; 2. Encoding a heading link to an unsaved buffer on disk uses `#anchor'.
+    (let ((unsaved (expand-file-name "docs/brand-new.md" root)))
+      (should-not (file-exists-p unsaved))
+      (should (equal (my-notes--encode-link-target unsaved unsaved "intro") "#intro")))
+    ;; 3. Read-only buffer aborts before creating an orphan stub file on disk.
+    (let ((ro (my-notes-test--write "ro.md" "locked"))
+          (stub-created nil))
+      (find-file ro)
+      (read-only-mode 1)
+      (cl-letf (((symbol-function 'my-notes--read-note)
+                 (lambda (&rest _) '(new . "Orphan Note")))
+                ((symbol-function 'my-notes--create-stub)
+                 (lambda (&rest _) (setq stub-created t))))
+        (should-error (my-notes-insert-link) :type 'buffer-read-only))
+      (should-not stub-created)
+      (should-not (file-exists-p (expand-file-name "docs/orphan-note.md" root))))))
+
 ;;; my-notes-test.el ends here

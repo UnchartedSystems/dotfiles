@@ -170,5 +170,60 @@
     (should-not (string-search "v vcs" narrow))
     (should (string-search "; jump" tiny))))
 
+(ert-deftest my-home-vcs-stderr-tabs-and-cancellation ()
+  "VCS probes isolate stderr, preserve JJ tabs, and cancel superseded processes."
+  ;; JJ descriptions containing tabs must not be truncated.
+  (let ((parsed (my-home--parse-jj-output "abcd1234\tmain\tdirty\t\tfirst\tsecond\tthird\n")))
+    (should (eq (plist-get parsed :state) 'ok))
+    (should (equal (plist-get parsed :desc) "first\tsecond\tthird")))
+  ;; Git stderr warnings must not be miscounted as dirty files.
+  (my-home-test--with-env
+    (let* ((my-home--vcs-processes (make-hash-table :test #'equal))
+           (my-home-vcs-timeout 5)
+           (gen my-home--vcs-generation)
+           (sh (or (executable-find "sh") "/bin/sh")))
+      (my-home--start-vcs-process
+       home gen 'git
+       (list sh "-c" "echo 'warning: bogus stderr line' >&2; printf '# branch.head main\\n'")
+       #'my-home--parse-git-status)
+      (let ((deadline (+ (float-time) 3.0)))
+        (while (and (gethash home my-home--vcs-processes) (< (float-time) deadline))
+          (accept-process-output nil 0.02)))
+      (let ((info (gethash home my-home--vcs-cache)))
+        (should (eq (plist-get info :state) 'ok))
+        (should (equal (plist-get info :branch) "main"))
+        (should (= (plist-get info :dirty-count) 0)))
+      ;; Starting a second probe cancels an earlier still-running probe.
+      (my-home--start-vcs-process
+       home gen 'git (list sh "-c" "sleep 10") #'my-home--parse-git-status)
+      (let ((first-proc (gethash home my-home--vcs-processes)))
+        (should (process-live-p first-proc))
+        (my-home--cancel-all-vcs-processes)
+        (should-not (process-live-p first-proc))
+        (should (= (hash-table-count my-home--vcs-processes) 0))))))
+
+(ert-deftest my-home-ghostel-badge-urgency-priority ()
+  "Higher-priority Ghostel urgency states win regardless of buffer order."
+  (let* ((root "/tmp/proj/")
+         (make-live (lambda (entries)
+                      (let ((ht (make-hash-table :test #'equal)))
+                        (puthash root entries ht)
+                        (list :proj-bufs (make-hash-table :test #'equal)
+                              :proj-ghostel ht
+                              :proj-cider (make-hash-table :test #'equal)
+                              :proj-agent (make-hash-table :test #'equal))))))
+    (should (equal (substring-no-properties
+                    (my-home--format-project-badges
+                     root (funcall make-live '((b1 . working) (b2 . blocked)))))
+                   "[G:blocked]"))
+    (should (equal (substring-no-properties
+                    (my-home--format-project-badges
+                     root (funcall make-live '((b1 . done) (b2 . error)))))
+                   "[G:error]"))
+    (should (equal (substring-no-properties
+                    (my-home--format-project-badges
+                     root (funcall make-live '((b1 . idle) (b2 . working)))))
+                   "[G2]"))))
+
 (provide 'my-home-test)
 ;;; my-home-test.el ends here

@@ -26,7 +26,7 @@
 (declare-function ghostel-project "ghostel-project" (&optional arg))
 (declare-function ghostel-project-new "ghostel-project" ())
 (declare-function ghostel-status-buffer-state "ghostel-status" (buffer &optional states))
-(declare-function magit-status "magit-status" (&optional directory cache))
+(declare-function magit-status-setup-buffer "magit-status" (&optional directory))
 (declare-function majutsu-log "majutsu-log" (&optional directory))
 (declare-function my-notes-find "my-notes" ())
 (declare-function my-notes-find-heading "my-notes" ())
@@ -67,6 +67,10 @@
   "When non-nil, probe Jujutsu/Git status asynchronously for local projects."
   :type 'boolean)
 
+(defcustom my-home-vcs-timeout 5
+  "Seconds before cancelling an unresponsive VCS status probe."
+  :type 'number)
+
 (defcustom my-home-jj-ignore-working-copy nil
   "When non-nil, pass `--ignore-working-copy' to `jj' status probes.
 Avoids taking a working-copy snapshot during passive refreshes, at the cost
@@ -102,6 +106,9 @@ Each element has the form (LABEL CODICON-NAME COMMAND)."
 
 (defvar my-home--vcs-generation 0
   "Monotonic counter used to discard stale async VCS probe results.")
+
+(defvar my-home--vcs-processes (make-hash-table :test #'equal)
+  "Map normalized project roots to active async VCS probe processes.")
 
 (defvar my-home--redraw-timer nil
   "Debounce timer coalescing async VCS redraws.")
@@ -173,7 +180,7 @@ Drops nonexistent local directories while keeping remote/TRAMP roots."
               (bookmarks (nth 1 parts))
               (state (nth 2 parts))
               (conflict (nth 3 parts))
-              (desc (or (nth 4 parts) "")))
+              (desc (string-join (nthcdr 4 parts) "\t")))
           (list :vcs 'jj
                 :state 'ok
                 :change change
@@ -221,37 +228,76 @@ Drops nonexistent local directories while keeping remote/TRAMP roots."
                  (when (derived-mode-p 'my-home-mode)
                    (my-home--render t)))))))))
 
+(defun my-home--cancel-vcs-process (root)
+  "Cancel any in-flight VCS status probe for ROOT."
+  (when-let* ((proc (gethash root my-home--vcs-processes)))
+    (remhash root my-home--vcs-processes)
+    (when (process-live-p proc)
+      (delete-process proc))))
+
+(defun my-home--cancel-all-vcs-processes ()
+  "Cancel all in-flight VCS status probes."
+  (maphash (lambda (_root proc)
+             (when (process-live-p proc)
+               (delete-process proc)))
+           my-home--vcs-processes)
+  (clrhash my-home--vcs-processes))
+
 (defun my-home--start-vcs-process (root generation vcs command parser)
   "Run COMMAND asynchronously in ROOT for VCS and parse output with PARSER.
 Results are ignored if GENERATION no longer matches `my-home--vcs-generation'."
+  (my-home--cancel-vcs-process root)
   (let* ((default-directory root)
-         (out-buf (generate-new-buffer " *my-home-vcs*")))
+         (out-buf (generate-new-buffer " *my-home-vcs*"))
+         (err-buf (generate-new-buffer " *my-home-vcs-stderr*"))
+         timer proc)
     (condition-case nil
-        (make-process
-         :name (format "my-home-%s" vcs)
-         :buffer out-buf
-         :command command
-         :connection-type 'pipe
-         :noquery t
-         :sentinel
-         (lambda (proc _event)
-           (when (memq (process-status proc) '(exit signal))
-             (unwind-protect
-                 (when (= generation my-home--vcs-generation)
-                   (let ((info (if (and (eq (process-status proc) 'exit)
-                                        (zerop (process-exit-status proc))
-                                        (buffer-live-p out-buf))
-                                   (funcall parser
-                                            (with-current-buffer out-buf
-                                              (buffer-string)))
-                                 (list :vcs vcs :state 'error))))
-                     (puthash root info my-home--vcs-cache)
-                     (my-home--schedule-redraw)))
-               (when (buffer-live-p out-buf)
-                 (kill-buffer out-buf))))))
+        (progn
+          (setq proc
+                (make-process
+                 :name (format "my-home-%s" vcs)
+                 :buffer out-buf
+                 :stderr err-buf
+                 :command command
+                 :connection-type 'pipe
+                 :noquery t
+                 :sentinel
+                 (lambda (process _event)
+                   (when (memq (process-status process) '(exit signal))
+                     (unwind-protect
+                         (progn
+                           (when (timerp timer)
+                             (cancel-timer timer))
+                           (when (eq (gethash root my-home--vcs-processes) process)
+                             (remhash root my-home--vcs-processes))
+                           (when (= generation my-home--vcs-generation)
+                             (let ((info (if (and (eq (process-status process) 'exit)
+                                                  (zerop (process-exit-status process))
+                                                  (buffer-live-p out-buf))
+                                             (funcall parser
+                                                      (with-current-buffer out-buf
+                                                        (buffer-string)))
+                                           (list :vcs vcs :state 'error))))
+                               (puthash root info my-home--vcs-cache)
+                               (my-home--schedule-redraw))))
+                       (when (buffer-live-p out-buf)
+                         (kill-buffer out-buf))
+                       (when (buffer-live-p err-buf)
+                         (kill-buffer err-buf)))))))
+          (puthash root proc my-home--vcs-processes)
+          (when (and my-home-vcs-timeout (> my-home-vcs-timeout 0))
+            (setq timer
+                  (run-at-time my-home-vcs-timeout nil
+                               (lambda ()
+                                 (when (process-live-p proc)
+                                   (delete-process proc)))))))
       (error
+       (when (timerp timer)
+         (cancel-timer timer))
        (when (buffer-live-p out-buf)
          (kill-buffer out-buf))
+       (when (buffer-live-p err-buf)
+         (kill-buffer err-buf))
        (puthash root (list :vcs vcs :state 'error) my-home--vcs-cache)))))
 
 (defun my-home--probe-vcs (root generation)
@@ -276,7 +322,7 @@ Results are ignored if GENERATION no longer matches `my-home--vcs-generation'."
     (puthash root '(:vcs git :state loading) my-home--vcs-cache)
     (my-home--start-vcs-process
      root generation 'git
-     '("git" "status" "--porcelain=v2" "--branch")
+     '("git" "--no-optional-locks" "status" "--porcelain=v2" "--branch")
      #'my-home--parse-git-status))
    (t
     (puthash root '(:vcs none :state ok) my-home--vcs-cache))))
@@ -398,9 +444,10 @@ Results are ignored if GENERATION no longer matches `my-home--vcs-generation'."
     (when bufs
       (push (propertize (format "[%d buf]" (length bufs)) 'face 'shadow) badges))
     (when ghostels
-      (let* ((urgent (seq-find (lambda (x) (memq (cdr x) '(blocked error done working)))
-                               ghostels))
-             (st (cdr urgent))
+      (let* ((st (cl-find-if
+                  (lambda (priority)
+                    (cl-some (lambda (x) (eq (cdr x) priority)) ghostels))
+                  '(blocked error done working)))
              (label (if (memq st '(blocked error done))
                         (format "[G:%s]" st)
                       (format "[G%s]" (if (> (length ghostels) 1)
@@ -707,29 +754,32 @@ Optional BEG and END bound the scan region."
         (avy-process cands))
       (magit-section-update-highlight))))
 
+(defmacro my-home--with-project-at-point (&rest body)
+  "Evaluate BODY in the project at point with `default-directory' overridden."
+  (declare (indent 0))
+  `(let* ((default-directory (my-home--require-project-at-point))
+          (project-current-directory-override default-directory))
+     ,@body))
+
 (defun my-home-project-find-file ()
   "Run `project-find-file' in the project at point."
   (interactive)
-  (let ((default-directory (my-home--require-project-at-point)))
-    (project-find-file)))
+  (my-home--with-project-at-point (project-find-file)))
 
 (defun my-home-project-notes ()
   "Open or create a Markdown note in the project at point."
   (interactive)
-  (let ((default-directory (my-home--require-project-at-point)))
-    (my-notes-find)))
+  (my-home--with-project-at-point (my-notes-find)))
 
 (defun my-home-project-notes-heading ()
   "Search and jump to a Markdown heading in the project at point."
   (interactive)
-  (let ((default-directory (my-home--require-project-at-point)))
-    (my-notes-find-heading)))
+  (my-home--with-project-at-point (my-notes-find-heading)))
 
 (defun my-home-project-notes-ripgrep ()
   "Search Markdown notes in the project at point."
   (interactive)
-  (let ((default-directory (my-home--require-project-at-point)))
-    (my-notes-ripgrep)))
+  (my-home--with-project-at-point (my-notes-ripgrep)))
 
 (defun my-home-project-vcs ()
   "Open Majutsu (for `.jj') or Magit (for `.git') in the project at point."
@@ -739,7 +789,7 @@ Optional BEG and END bound the scan region."
      ((file-directory-p (expand-file-name ".jj" root))
       (majutsu-log root))
      ((file-exists-p (expand-file-name ".git" root))
-      (magit-status root))
+      (magit-status-setup-buffer root))
      (t
       (user-error "No .jj or .git repository in %s" (abbreviate-file-name root))))))
 
@@ -747,7 +797,7 @@ Optional BEG and END bound the scan region."
   "Switch to or start a Ghostel terminal in the project at point.
 With prefix arg NEW, always spawn a new Ghostel terminal."
   (interactive "P")
-  (let ((default-directory (my-home--require-project-at-point)))
+  (my-home--with-project-at-point
     (if new (ghostel-project-new) (ghostel-project))))
 
 (defun my-home-project-ghostel-new ()
@@ -763,15 +813,12 @@ With prefix arg NEW, always spawn a new Ghostel terminal."
 (defun my-home-project-buffer ()
   "Run `consult-project-buffer' for the project at point."
   (interactive)
-  (let ((default-directory (my-home--require-project-at-point)))
-    (consult-project-buffer)))
+  (my-home--with-project-at-point (consult-project-buffer)))
 
 (defun my-home-project-overview ()
   "Browse buffers and files for the project at point."
   (interactive)
-  (let* ((default-directory (my-home--require-project-at-point))
-         (project-current-directory-override default-directory))
-    (project-overview)))
+  (my-home--with-project-at-point (project-overview)))
 
 (defun my-home-project-ripgrep ()
   "Run `consult-ripgrep' in the project at point."
@@ -797,8 +844,7 @@ With prefix arg NEW, always spawn a new Ghostel terminal."
 (defun my-home-project-agent-shell ()
   "Open `agent-shell' in the project at point."
   (interactive)
-  (let ((default-directory (my-home--require-project-at-point)))
-    (call-interactively #'agent-shell)))
+  (my-home--with-project-at-point (call-interactively #'agent-shell)))
 
 (defun my-home--known-root-matches (root)
   "Return entries from `project-known-project-roots' matching normalized ROOT."
@@ -976,6 +1022,7 @@ otherwise use `(window-width)'."
       (unless (derived-mode-p 'my-home-mode)
         (my-home-mode))
       (setq my-home--vcs-generation (1+ my-home--vcs-generation))
+      (my-home--cancel-all-vcs-processes)
       (let ((gen my-home--vcs-generation))
         (dolist (root (my-home--known-projects))
           (my-home--probe-vcs root gen)))

@@ -280,5 +280,35 @@
     (should (eq (alist-get 'my-keybinding embark-transformer-alist)
                 'embark--keybinding-command))))
 
+(ert-deftest my-keys-empty-keymap-and-leader-fixes ()
+  (require 'meow)
+  (require 'jinx)
+  (require 'flymake)
+  (require 'diff-hl)
+  (require 'winner)
+  ;; Empty keymap produces nil candidates and a friendly user-error.
+  (should-not (my/keys--format-candidates (make-sparse-keymap)))
+  (should-error (my/keys--search-keymap (make-sparse-keymap)) :type 'user-error)
+  ;; Dead `SPC j' ("H-j") binding is removed.
+  (should-not (keymap-lookup mode-specific-map "j"))
+  ;; Flymake owns M-n/M-p; Jinx navigation lives under `SPC k ]' and `SPC k ['.
+  (should (eq (keymap-lookup flymake-mode-map "M-n") #'flymake-goto-next-error))
+  (should (eq (keymap-lookup flymake-mode-map "M-p") #'flymake-goto-prev-error))
+  (should-not (keymap-lookup jinx-mode-map "M-n"))
+  (should-not (keymap-lookup jinx-mode-map "M-p"))
+  (should (eq (keymap-lookup mode-specific-map "k ]") #'jinx-next))
+  (should (eq (keymap-lookup mode-specific-map "k [") #'jinx-previous))
+  ;; Custom non-destructive repeat maps override diff-hl and winner defaults.
+  (should (eq (get 'diff-hl-next-hunk 'repeat-map) 'my/hunks-repeat-map))
+  (should (eq (get 'diff-hl-previous-hunk 'repeat-map) 'my/hunks-repeat-map))
+  (should (eq (get 'diff-hl-show-hunk 'repeat-map) 'my/hunks-repeat-map))
+  (should-not (get 'diff-hl-revert-hunk 'repeat-map))
+  (should (eq (keymap-lookup my/hunks-repeat-map "n") #'diff-hl-next-hunk))
+  (should-not (keymap-lookup my/hunks-repeat-map "r"))
+  (should (eq (get 'winner-undo 'repeat-map) 'my/winner-repeat-map))
+  (should (eq (get 'winner-redo 'repeat-map) 'my/winner-repeat-map))
+  (should (eq (keymap-lookup my/winner-repeat-map "u") #'winner-undo))
+  (should (eq (keymap-lookup my/winner-repeat-map "r") #'winner-redo)))
+
 (provide 'my-keys-test)
 ;;; my-keys-test.el ends here

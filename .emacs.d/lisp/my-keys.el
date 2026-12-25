@@ -57,36 +57,38 @@ Each element has the form (DISPLAY-CANDIDATE . ITEM), where ITEM is the
 entry from `embark--formatted-bindings'.  Candidate strings carry the
 `embark-command' text property so `embark-act' continues to work."
   (require 'embark)
-  (let* ((items (car (embark--formatted-bindings keymap)))
-         (key-w (cl-loop for item in items
-                         maximize (length (nth 4 item))))
-         (name-w (min 36 (max 16 (cl-loop for item in items
-                                          maximize (length (nth 1 item)))))))
-    (cl-loop for item in items
-             for (_formatted name cmd _key desc) = item
-             for doc = (my/keys--command-doc cmd)
-             for key-col = (propertize desc 'face 'embark-keybinding)
-             for key-pad = (make-string (max 1 (- key-w (length desc) -2)) ?\s)
-             for doc-part = (when doc
-                              (concat (make-string (max 2 (- name-w (length name) -2)) ?\s)
-                                      (propertize doc 'face 'completions-annotations)))
-             for cand = (propertize (concat key-col key-pad name (or doc-part ""))
-                                    'embark-command cmd)
-             collect (cons cand item))))
+  (when-let* ((items (car (embark--formatted-bindings keymap))))
+    (let* ((key-w (cl-loop for item in items
+                           maximize (length (nth 4 item))))
+           (name-w (min 36 (max 16 (cl-loop for item in items
+                                            maximize (length (nth 1 item)))))))
+      (cl-loop for item in items
+               for (_formatted name cmd _key desc) = item
+               for doc = (my/keys--command-doc cmd)
+               for key-col = (propertize desc 'face 'embark-keybinding)
+               for key-pad = (make-string (max 1 (- key-w (length desc) -2)) ?\s)
+               for doc-part = (when doc
+                                (concat (make-string (max 2 (- name-w (length name) -2)) ?\s)
+                                        (propertize doc 'face 'completions-annotations)))
+               for cand = (propertize (concat key-col key-pad name (or doc-part ""))
+                                      'embark-command cmd)
+               collect (cons cand item)))))
 
 (defun my/keys--search-keymap (keymap &optional prompt)
   "Search and execute a command in KEYMAP by key, name, or description."
   (require 'embark)
-  (let* ((candidates (my/keys--format-candidates keymap))
-         (choice (completing-read
-                  (or prompt "Command: ")
-                  (embark--with-category 'my-keybinding candidates)
-                  nil t nil 'embark--prompter-history)))
-    (pcase (assoc choice candidates)
-      (`(,_cand ,_formatted ,_name ,cmd ,key ,_desc)
-       (when (and (vectorp key) (> (length key) 0))
-         (setq last-command-event (aref key (1- (length key)))))
-       (call-interactively cmd)))))
+  (let ((candidates (my/keys--format-candidates keymap)))
+    (unless candidates
+      (user-error "No bindings in keymap"))
+    (let ((choice (completing-read
+                   (or prompt "Command: ")
+                   (embark--with-category 'my-keybinding candidates)
+                   nil t nil 'embark--prompter-history)))
+      (pcase (assoc choice candidates)
+        (`(,_cand ,_formatted ,_name ,cmd ,key ,_desc)
+         (when (and (vectorp key) (> (length key) 0))
+           (setq last-command-event (aref key (1- (length key)))))
+         (call-interactively cmd))))))
 
 (with-eval-after-load 'embark
   (add-to-list 'embark-transformer-alist
@@ -375,7 +377,9 @@ Each entry has the form (KEY COMMAND LABEL [:replace OLD-COMMAND]).")
   "m" 'markdown-toggle-markup-hiding
   "i" 'markdown-toggle-inline-images
   "a" 'my/jinx-add-word
-  "c" 'jinx-correct)
+  "c" 'jinx-correct
+  "]" 'jinx-next
+  "[" 'jinx-previous)
 
 (defvar-keymap my/leader-search-map
   :prefix 'my/leader-search-map
@@ -472,7 +476,6 @@ Match literal characters independently of the major mode's string syntax."
    '("s" . my/leader-search-map)
    '("n" . my/leader-narrow-map)
    '("?" . my/leader-help-map)
-   '("j" . "H-j")
    ;; Use SPC (0-9) for digit arguments.
    '("1" . meow-digit-argument)
    '("2" . meow-digit-argument)
@@ -578,6 +581,33 @@ Match literal characters independently of the major mode's string syntax."
 (with-eval-after-load 'isearch
   (keymap-set isearch-mode-map "C-'" 'avy-isearch))
 
+;;;; Repeat Maps
+
+;; Explicit non-destructive repeat maps matching personal leader keys.
+;; Overrides `diff-hl''s built-in repeat map (where `n' is `diff-hl-revert-hunk')
+;; and `winner''s default arrow-only repeat map.
+(defvar-keymap my/hunks-repeat-map
+  :doc "Non-destructive repeat map for `diff-hl' navigation (`SPC d h n/p/h')."
+  :repeat t
+  "n" 'diff-hl-next-hunk
+  "p" 'diff-hl-previous-hunk
+  "h" 'diff-hl-show-hunk)
+
+(with-eval-after-load 'diff-hl
+  (dolist (cmd '(diff-hl-next-hunk diff-hl-previous-hunk diff-hl-show-hunk))
+    (put cmd 'repeat-map 'my/hunks-repeat-map))
+  (put 'diff-hl-revert-hunk 'repeat-map nil))
+
+(defvar-keymap my/winner-repeat-map
+  :doc "Repeat map for `winner' window history (`SPC w u/r')."
+  :repeat t
+  "u" 'winner-undo
+  "r" 'winner-redo)
+
+(with-eval-after-load 'winner
+  (dolist (cmd '(winner-undo winner-redo))
+    (put cmd 'repeat-map 'my/winner-repeat-map)))
+
 ;;;; Diagnostics & Writing
 
 (with-eval-after-load 'flymake
@@ -586,9 +616,7 @@ Match literal characters independently of the major mode's string syntax."
 
 (with-eval-after-load 'jinx
   (keymap-set jinx-mode-map "<remap> <ispell-word>" 'jinx-correct)
-  (keymap-set jinx-mode-map "C-M-$"                 'jinx-languages)
-  (keymap-set jinx-mode-map "M-n"                   'jinx-next)
-  (keymap-set jinx-mode-map "M-p"                   'jinx-previous))
+  (keymap-set jinx-mode-map "C-M-$"                 'jinx-languages))
 
 ;;;; Terminal
 

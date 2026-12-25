@@ -23,22 +23,12 @@
                          ":")))))
 
 ;; Example Elpaca early-init.el -*- lexical-binding: t; -*-
-(setq package-enable-at-startup nil)
+(setq package-enable-at-startup nil
+      load-prefer-newer t)
 
-;; Temporarily raise GC threshold and inhibit file-name handlers during startup.
-(defvar my/default-file-name-handler-alist file-name-handler-alist)
-(setq gc-cons-threshold most-positive-fixnum
-      gc-cons-percentage 0.6
-      file-name-handler-alist nil)
-
-;; Restore `file-name-handler-alist' before `my/home-on-startup' (which uses
-;; `file-remote-p'), and restore GC settings once startup completes.
-(add-hook 'emacs-startup-hook
-          (lambda ()
-            (setq file-name-handler-alist
-                  (delete-dups (append file-name-handler-alist
-                                       my/default-file-name-handler-alist))))
-          -90)
+;; Temporarily raise GC threshold during startup, keeping a bounded ceiling.
+(setq gc-cons-threshold (* 128 1024 1024)
+      gc-cons-percentage 0.6)
 
 (add-hook 'emacs-startup-hook
           (lambda ()
@@ -49,8 +39,11 @@
 ;; Disable frame chrome before initial GUI frame creation to avoid resize churn.
 (push '(tool-bar-lines . 0) default-frame-alist)
 (push '(menu-bar-lines . 0) default-frame-alist)
+(push '(vertical-scroll-bars) default-frame-alist)
 (setq tool-bar-mode nil
       menu-bar-mode nil)
+(when (boundp 'scroll-bar-mode)
+  (setq scroll-bar-mode nil))
 
 ;; Resizing the Emacs frame can be a terribly expensive part of changing the
 ;; font. By inhibiting this, we easily halve startup times with fonts that are
@@ -59,8 +52,7 @@
 
 (setq inhibit-compacting-font-caches t)
 
-(when (boundp 'read-process-output-max)
-  ;; 1MB in bytes, default 4096 bytes
-  (setq read-process-output-max 1048576))
+;; 1 MiB in bytes (Emacs 31 default is 64 KiB).
+(setq read-process-output-max (* 1024 1024))
 
 (provide 'early-init)

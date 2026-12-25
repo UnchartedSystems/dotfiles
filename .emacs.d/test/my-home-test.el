@@ -225,5 +225,28 @@
                      root (funcall make-live '((b1 . idle) (b2 . working)))))
                    "[G2]"))))
 
+(ert-deftest my-home-nested-buffer-resolves-parent-project-without-stat ()
+  "Nested project buffers resolve their parent project section without calling `my-home--known-projects'."
+  (should-not (fboundp 'my-home-open-other-window))
+  (my-home-test--with-env
+    (let* ((proj (file-name-as-directory (expand-file-name "Notes" home)))
+           (note (expand-file-name "readme.md" proj))
+           buf)
+      (make-directory proj t)
+      (write-region "" nil (expand-file-name ".project" proj) nil 'silent)
+      (write-region "# Hi\n" nil note nil 'silent)
+      (project-remember-project (project-current nil proj))
+      (setq buf (find-file-noselect note))
+      (unwind-protect
+          (with-current-buffer (my-home-open)
+            (magit-section-show (magit-current-section))
+            (search-forward "readme.md")
+            (beginning-of-line)
+            (cl-letf (((symbol-function 'my-home--known-projects)
+                       (lambda () (error "Should not stat known projects for nested buffer"))))
+              (should (equal (my-home--project-at-point) proj))))
+        (when (buffer-live-p buf)
+          (kill-buffer buf))))))
+
 (provide 'my-home-test)
 ;;; my-home-test.el ends here

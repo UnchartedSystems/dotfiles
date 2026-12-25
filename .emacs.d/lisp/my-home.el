@@ -663,19 +663,20 @@ When PRESERVE-POINT is non-nil, restore line, column, and window scroll."
 (defun my-home--project-at-point ()
   "Return normalized project root for the section at point, or nil."
   (let ((sec (magit-current-section))
-        (found nil))
+        buf-sec found)
     (while (and sec (not found))
       (cond
        ((cl-typep sec 'my-home-project-section)
         (setq found (oref sec value)))
-       ((cl-typep sec 'my-home-buffer-section)
-        (let ((buf (oref sec value)))
-          (when (buffer-live-p buf)
-            (setq found (my-home--match-project-root
-                         (buffer-local-value 'default-directory buf)
-                         (my-home--known-projects)))))))
+       ((and (null buf-sec) (cl-typep sec 'my-home-buffer-section))
+        (setq buf-sec sec)))
       (setq sec (oref sec parent)))
-    found))
+    (or found
+        (when-let* ((buf (and buf-sec (oref buf-sec value)))
+                    ((buffer-live-p buf)))
+          (my-home--match-project-root
+           (buffer-local-value 'default-directory buf)
+           (my-home--known-projects))))))
 
 (defun my-home--require-project-at-point ()
   "Return project root at point or signal a user error."
@@ -710,11 +711,6 @@ When PRESERVE-POINT is non-nil, restore line, column, and window scroll."
       (magit-section-toggle sec))
      (t
       (user-error "Nothing actionable at point")))))
-
-(defun my-home-open-other-window ()
-  "Open the item at point in another window."
-  (interactive)
-  (my-home-open-at-point t))
 
 (defun my-home--jump-candidates (&optional beg end)
   "Return visible actionable item start positions in the current window.

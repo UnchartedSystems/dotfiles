@@ -48,7 +48,8 @@
 
 (elpaca-wait)
 
-(setq use-package-always-ensure t)
+(setq use-package-always-ensure t
+      use-package-enable-imenu-support t)
 
 ;;;; Immediate no-littering
 (use-package no-littering
@@ -118,6 +119,8 @@
 (use-package savehist
   :ensure nil
   :custom
+  (history-length 500)
+  (history-delete-duplicates t)
   (savehist-additional-variables '(corfu-history search-ring regexp-search-ring))
   :init
   (savehist-mode 1))
@@ -127,8 +130,6 @@
   :custom
   (corfu-cycle t)
   (corfu-popupinfo-delay '(0.5 . 0.2))
-  :hook
-  (meow-insert-exit . corfu-quit)
   :init
   (setq tab-always-indent 'complete)
   :config
@@ -150,9 +151,11 @@
   (recentf-auto-cleanup 'never)
   :config
   (add-to-list 'recentf-exclude
-               (recentf-expand-file-name no-littering-var-directory))
+               (concat "\\`" (regexp-quote
+                              (recentf-expand-file-name no-littering-var-directory))))
   (add-to-list 'recentf-exclude
-               (recentf-expand-file-name no-littering-etc-directory))
+               (concat "\\`" (regexp-quote
+                              (recentf-expand-file-name no-littering-etc-directory))))
   (recentf-mode 1))
 
 (use-package orderless
@@ -266,10 +269,9 @@
 ;; Terminal
 
 (defun my/ghostel-setup ()
-  "Disable Meow and `global-hl-line-mode' locally inside Ghostel buffers."
+  "Disable Meow locally inside Ghostel buffers."
   (when (fboundp 'meow-mode)
-    (meow-mode -1))
-  (setq-local global-hl-line-mode nil))
+    (meow-mode -1)))
 
 (use-package ghostel
   :commands (ghostel ghostel-status-next)
@@ -299,7 +301,23 @@
 (use-package clojure-mode :defer t)
 
 (use-package cider
-  :defer t
+  :commands (cider-quit
+             cider-restart
+             cider-eval-defun-at-point
+             cider-eval-last-sexp
+             cider-eval-buffer
+             cider-load-buffer
+             cider-eval-region
+             cider-pprint-eval-defun-at-point
+             cider-switch-to-repl-buffer
+             cider-switch-to-last-clojure-buffer
+             cider-repl-set-ns
+             cider-pop-back
+             cider-doc
+             cider-test-run-test
+             cider-test-run-ns-tests
+             cider-test-run-project-tests
+             cider-test-rerun-failed-tests)
   :custom
   (cider-repl-display-help-banner nil)
   (cider-repl-pop-to-buffer-on-connect nil)
@@ -353,13 +371,18 @@
       (diff-hl-update)
     (user-error "Diff-hl mode is not active in this buffer")))
 
-(defun my/diff-hl-refresh-visible-buffers ()
-  "Refresh `diff-hl' in visible file-visiting buffers across all frames."
-  (dolist (win (window-list-1 nil 'no-minibuf t))
-    (with-current-buffer (window-buffer win)
-      (when (and (bound-and-true-p diff-hl-mode)
-                 buffer-file-name)
-        (diff-hl-update)))))
+(defun my/diff-hl-refresh-majutsu-buffers ()
+  "Refresh `diff-hl' in buffers under the current Majutsu repository."
+  (when-let* ((root (locate-dominating-file default-directory ".jj")))
+    (let ((norm-root (file-name-as-directory (expand-file-name root))))
+      (dolist (buf (buffer-list))
+        (when (buffer-live-p buf)
+          (with-current-buffer buf
+            (when (and (bound-and-true-p diff-hl-mode)
+                       buffer-file-name
+                       (not (file-remote-p buffer-file-name))
+                       (string-prefix-p norm-root (expand-file-name buffer-file-name)))
+              (diff-hl-update))))))))
 
 (defun my/enable-diff-hl-once ()
   "Enable `global-diff-hl-mode' on the first visited file."
@@ -367,12 +390,12 @@
   (global-diff-hl-mode 1))
 
 (use-package diff-hl
-  :defer t
+  :commands (diff-hl-next-hunk diff-hl-previous-hunk diff-hl-revert-hunk)
   :init
   (add-hook 'find-file-hook #'my/enable-diff-hl-once)
   :hook
   ((magit-post-refresh . diff-hl-magit-post-refresh)
-   (majutsu-refresh-buffer . my/diff-hl-refresh-visible-buffers))
+   (majutsu-refresh-buffer . my/diff-hl-refresh-majutsu-buffers))
   :custom
   (diff-hl-disable-on-remote t)
   ;; diff-hl matches exact major modes, including the read-only variants.
@@ -409,12 +432,21 @@
 
 (use-package eglot
   :ensure nil
+  :commands (eglot-shutdown eglot-code-actions eglot-rename eglot-format-buffer)
   :hook (markdown-mode . my/markdown-eglot-ensure)
   :custom
-  (eglot-autoshutdown t))
+  (eglot-autoshutdown t)
+  (eglot-events-buffer-config '(:size 0 :format short))
+  (eglot-sync-connect nil))
 
 (use-package markdown-mode
   :mode ("\\.md\\'" . gfm-mode)
+  :commands (markdown-follow-thing-at-point
+             markdown-toggle-gfm-checkbox
+             markdown-do
+             markdown-toggle-url-hiding
+             markdown-toggle-markup-hiding
+             markdown-toggle-inline-images)
   :custom
   (markdown-header-scaling t)
   (markdown-fontify-code-blocks-natively t)
@@ -465,6 +497,7 @@
   :hook (markdown-mode . my/markdown-visual-fill))
 
 (use-package jinx
+  :commands (jinx-next jinx-previous)
   :hook (markdown-mode . jinx-mode))
 
 (dolist (cmd '(my/jinx-add-word
@@ -520,39 +553,11 @@
   ;; Prevents auto-pairing a quote/paren immediately before a word character.
   (electric-pair-inhibit-predicate #'electric-pair-conservative-inhibit))
 
-;;;; Structural Editing
+;;;; Structural Editing (`lisp/my-symex.el')
 
-(defvar my/symex-lisp-modes
-  '(fennel-mode arc-mode lisp-mode slime-repl-mode sly-mrepl-mode
-    clojure-mode clojurescript-mode clojurec-mode
-    scheme-mode racket-mode racket-repl-mode
-    lisp-interaction-mode emacs-lisp-mode inferior-emacs-lisp-mode
-    janet-mode)
-  "Fallback list of Lisp major modes supported by Symex before `symex-core' loads.")
-
-(defun my/symex-supported-p ()
-  "Entry policy: allow Symex in configured Lisp modes or buffers with a parser.
-Note that an embedded Tree-sitter parser may cover only part of a buffer."
-  (or (derived-mode-p (or (bound-and-true-p symex-lisp-modes)
-                          my/symex-lisp-modes))
-      (and (fboundp 'treesit-parser-list)
-           (treesit-parser-list))))
-
-(defun my/symex-enter (&optional force)
-  "Enter Symex mode according to `my/symex-supported-p'.
-With prefix argument FORCE, bypass the guard without adding a parser."
-  (interactive "P")
-  (if (or force (my/symex-supported-p))
-      (progn
-        (require 'symex)
-        (require 'symex-ide)
-        (symex-mode-interface))
-    (user-error "Symex is not configured for %s (use C-u to force)" major-mode)))
-
-(defun my/hide-minor-mode-lighter (mode)
-  "Hide MODE's lighter in the mode line."
-  (when-let* ((entry (assq mode minor-mode-alist)))
-    (setcdr entry (list ""))))
+(use-package my-symex
+  :ensure nil
+  :commands (my/symex-enter my/symex-help my/hide-minor-mode-lighter))
 
 (use-package symex-core
   :defer t
@@ -560,6 +565,7 @@ With prefix argument FORCE, bypass the guard without adding a parser."
            :files ("symex-core/symex*.el"))
   :config
   (add-to-list 'symex-lisp-modes 'janet-mode)
+  (add-to-list 'symex-lisp-modes 'cider-repl-mode)
   (my/hide-minor-mode-lighter 'symex-core-mode))
 
 (use-package symex
@@ -581,159 +587,6 @@ With prefix argument FORCE, bypass the guard without adding a parser."
   :config
   (symex-ide-mode 1)
   (my/hide-minor-mode-lighter 'symex-ide-mode))
-
-;;;; Meow <-> Symex Bridge
-
-(defvar my/symex-insert-commands
-  '(symex-change
-    symex-change-remaining
-    kill-region ; `symex-change' and `symex-change-remaining' set `this-command' to `kill-region'.
-    symex-replace
-    symex-open-line-after
-    symex-open-line-before
-    symex-append-after
-    symex-append-at-end
-    symex-insert-at-beginning
-    symex-insert-before
-    symex-wrap
-    symex-wrap-and-append
-    symex-enter-lower)
-  "Symex exit commands that should land in Meow Insert.")
-
-(defvar-local my/symex--prior-meow-state nil
-  "Meow state to restore when exiting Symex, or nil if Meow was inactive.")
-
-(defun my/symex-on-enter ()
-  "Pause Meow while `symex-editing-mode' is active."
-  (if (bound-and-true-p meow-mode)
-      (progn
-        (let ((state (meow--current-state)))
-          (setq my/symex--prior-meow-state
-                (if (memq state '(normal insert motion)) state 'normal)))
-        (meow-mode -1)
-        (meow-update-display))
-    (setq my/symex--prior-meow-state nil)))
-
-(defun my/symex-on-exit ()
-  "Restore Meow after `symex-editing-mode' exits."
-  (when-let* ((prior my/symex--prior-meow-state))
-    (setq my/symex--prior-meow-state nil)
-    (meow-mode 1)
-    ;; Use `meow--switch-state' rather than calling `meow-*-mode' directly:
-    ;; `(meow-mode 1)' already enables the buffer's default state, and
-    ;; re-invoking an active Meow state mode causes it to disable itself.
-    (meow--switch-state
-     (if (memq this-command my/symex-insert-commands)
-         'insert
-       prior))))
-
-(with-eval-after-load 'symex
-  (add-hook 'symex-editing-mode-post-entry-hook #'my/symex-on-enter)
-  (add-hook 'symex-editing-mode-post-exit-hook #'my/symex-on-exit))
-
-;;;; Symex Help (Meow-style echo-area popup)
-
-(defun my/symex-help--sections ()
-  "Return grouped Symex keybinding sections for the current `symex-orientation'."
-  (let ((inverted (eq (bound-and-true-p symex-orientation) 'inverted)))
-    `(("Move / Tree"
-       ("h / l"   . "prev / next")
-       ("j / k"   . ,(if inverted "in / out" "out / in"))
-       ("f / b"   . "traverse fwd/back")
-       ("F / B"   . "skip fwd / back")
-       ("{ / }"   . "leap back / fwd")
-       ("0 / $"   . "first / last")
-       ("C-j/C-k" . ,(if inverted "climb / descend" "descend / climb"))
-       ("M-j/M-k" . ,(if inverted "deepest / root" "root / deepest")))
-      ("Insert (exits -> Insert)"
-       ("i / I"   . "insert in / before")
-       ("a / A"   . "append in / after")
-       ("o / O"   . "open below / above")
-       ("c / C"   . "change / rest")
-       ("s"       . "replace")
-       ("w / W"   . "wrap+ins / wrap+app")
-       ("RET"     . "enter Insert")
-       ("ESC"     . "exit to Meow"))
-      ("Structure"
-       ("x / X/D" . "del / back / rest")
-       ("y / Y"   . "yank / rest")
-       ("p / P"   . "paste after / bef")
-       ("H / L"   . "shift back / fwd")
-       ("C-(/C-)" . "capture back / fwd")
-       ("C-{/C-}" . "emit back / fwd")
-       ("K / -"   . "raise / splice")
-       ("| / &"   . "split / join")
-       ("z / Z"   . "swallow / tail")
-       ("( / ["   . "create () / []")
-       (") / ]"   . "wrap () / []")
-       ("S"       . "change delimiter"))
-      ("Format / Eval / Misc"
-       ("= / TAB" . "tidy (C-= rest)")
-       ("> / C->" . "ins / app newline")
-       ("J / <"   . "join lines / back")
-       ("M-</M->" . "collapse / unfurl")
-       ("; / M-;" . "comment / rest")
-       ("` / C-`" . "quote / unquote")
-       ("e / E/d" . "eval / rest / def")
-       ("C-; / T" . "eval+print / thunk")
-       ("r / R"   . "repl / run")
-       ("C-?"     . "doc at point")
-       (". / C-." . "repeat / pop")
-       ("?"       . "dismiss")))))
-
-(defun my/symex-help--format-group (cols)
-  "Format COLS (a list of sections) side-by-side in Meow's popup style."
-  (let* ((key-w 7)
-         (col-w 29)
-         (arrow (propertize " → " 'face 'font-lock-comment-face))
-         (max-rows (apply #'max (mapcar (lambda (c) (length (cdr c))) cols)))
-         (fmt-cell
-          (lambda (entry)
-            (if entry
-                (let* ((k (propertize (format (format "%%%ds" key-w) (car entry))
-                                      'face 'font-lock-constant-face))
-                       (d (propertize (cdr entry)
-                                      'face 'font-lock-function-name-face)))
-                  (truncate-string-to-width (concat k arrow d) col-w 0 ?\s))
-              (make-string col-w ?\s)))))
-    (concat
-     (mapconcat
-      (lambda (c)
-        (propertize (truncate-string-to-width (car c) col-w 0 ?\s)
-                    'face '(bold font-lock-keyword-face)))
-      cols "  ")
-     "\n"
-     (mapconcat
-      (lambda (row)
-        (mapconcat (lambda (c) (funcall fmt-cell (nth row (cdr c))))
-                   cols "  "))
-      (number-sequence 0 (1- max-rows))
-      "\n"))))
-
-(defun my/symex-help--format ()
-  "Build the Meow-style Symex echo-area table sized to `frame-width'."
-  (let* ((sections (my/symex-help--sections))
-         (groups (if (>= (frame-width) 122)
-                     (list sections)
-                   (list (list (nth 0 sections) (nth 1 sections))
-                         (nthcdr 2 sections)))))
-    (concat (mapconcat #'my/symex-help--format-group groups "\n\n")
-            "\n"
-            (propertize "Symex (? or C-g to dismiss): " 'face 'minibuffer-prompt))))
-
-(defun my/symex-help ()
-  "Show a Meow-style echo-area menu of Symex keys; press any key to run it."
-  (interactive)
-  (let* ((message-log-max nil)
-         (max-mini-window-height 1.0)
-         (resize-mini-windows t)
-         (echo-keystrokes 0)
-         (saved-prefix current-prefix-arg)
-         (keys (read-key-sequence-vector (my/symex-help--format))))
-    (unless (member keys '([??] [?\C-g]))
-      (setq prefix-arg saved-prefix
-            unread-command-events
-            (append (listify-key-sequence keys) unread-command-events)))))
 
 ;; Wrapping behavior (keymap `my/wrap-map' lives in `lisp/my-keys.el')
 (setq delete-pair-blink-delay 0)
@@ -1043,9 +896,9 @@ Optional BEG and END bound the scan region."
   (let ((cands (my/dirvish--jump-candidates)))
     (if (null cands)
         (user-error "No visible entries to jump to")
-      (let ((avy-all-windows nil)
-            (avy-action nil)
-            (avy-command 'my/dirvish-jump))
+      (dlet ((avy-all-windows nil)
+             (avy-action nil)
+             (avy-command 'my/dirvish-jump))
         (avy-process cands)))))
 
 ;; No separate nerd-icons-dired declaration: Dirvish renders the icons.
@@ -1225,7 +1078,8 @@ Cleared by `my/keys-setup-dirvish' whenever Dirvish keybindings are updated.")
   :ensure nil
   :defer t
   :custom
-  (ediff-window-setup-function 'ediff-setup-windows-plain))  ; Ediff uses the existing frame
+  (ediff-window-setup-function 'ediff-setup-windows-plain)  ; Ediff uses the existing frame
+  (ediff-split-window-function #'split-window-horizontally))
 
 (use-package difftastic
   :commands (difftastic-buffers
@@ -1237,6 +1091,8 @@ Cleared by `my/keys-setup-dirvish' whenever Dirvish keybindings are updated.")
 (use-package minibuffer
   :ensure nil
   :hook (minibuffer-setup . cursor-intangible-mode)
+  :init
+  (minibuffer-depth-indicate-mode 1)
   :custom
   (enable-recursive-minibuffers t)
   ;; These govern completion, not all forms of searching.
@@ -1245,6 +1101,16 @@ Cleared by `my/keys-setup-dirvish' whenever Dirvish keybindings are updated.")
   (read-extended-command-predicate #'command-completion-default-include-p)
   (minibuffer-prompt-properties
    '(read-only t cursor-intangible t face minibuffer-prompt)))
+
+(use-package hl-line
+  :ensure nil
+  :init
+  (global-hl-line-mode 1)
+  :config
+  (setq global-hl-line-buffers
+        `(and ,global-hl-line-buffers
+              (not (or (derived-mode . ghostel-mode)
+                       (derived-mode . my-home-mode))))))
 
 (use-package emacs
   :ensure nil
@@ -1256,7 +1122,6 @@ Cleared by `my/keys-setup-dirvish' whenever Dirvish keybindings are updated.")
         inhibit-startup-message t)
   (blink-cursor-mode -1)
   (tooltip-mode -1)
-  (global-hl-line-mode 1)
   (column-number-mode 1)
   (delete-selection-mode 1)
   (context-menu-mode 1)
@@ -1268,6 +1133,8 @@ Cleared by `my/keys-setup-dirvish' whenever Dirvish keybindings are updated.")
   (indicate-buffer-boundaries 'left)
   (display-line-numbers-width 3)
   (redisplay-skip-fontification-on-input t)
+  (bidi-inhibit-bpa t)
+  (help-window-select t)
   (switch-to-buffer-obey-display-actions t)
   (kill-buffer-quit-windows t)
   ;; Editing & files

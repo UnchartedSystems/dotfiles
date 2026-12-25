@@ -527,4 +527,31 @@
       (should-not stub-created)
       (should-not (file-exists-p (expand-file-name "docs/orphan-note.md" root))))))
 
+(ert-deftest my-notes-follow-symlink-same-file-and-lazy-backlinks ()
+  (my-notes-test--project
+    ;; 1. Following a symlinked same-file anchor jumps in-buffer without `find-file'.
+    (let* ((file (my-notes-test--write "target.md" "# Top\n\n[jump](alias.md#sec)\n\n## Sec\n"))
+           (alias (expand-file-name "alias.md" root))
+           (find-file-calls 0))
+      (make-symbolic-link file alias)
+      (find-file file)
+      (search-forward "[jump]")
+      (goto-char (+ (match-beginning 0) 2))
+      (cl-letf (((symbol-function 'find-file)
+                 (lambda (&rest _) (cl-incf find-file-calls))))
+        (should (my-notes--follow-link "alias.md#sec")))
+      (should (= find-file-calls 0))
+      (should (looking-at "## Sec")))
+    ;; 2. `my-notes--backlinks-in-file' skips Markdown parsing when no link targets TARGET.
+    (let ((target (my-notes-test--write "dest.md" "# Dest\n"))
+          (unrelated (my-notes-test--write "other.md" "[x](somewhere-else.md)\n"))
+          (prepares 0))
+      (cl-letf (((symbol-function 'my-notes--prepare-markdown)
+                 (let ((orig (symbol-function 'my-notes--prepare-markdown)))
+                   (lambda ()
+                     (cl-incf prepares)
+                     (funcall orig)))))
+        (should-not (my-notes--backlinks-in-file root unrelated target))
+        (should (= prepares 0))))))
+
 ;;; my-notes-test.el ends here

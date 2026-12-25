@@ -417,7 +417,8 @@ Split before decoding so an encoded # or ? remains part of the filename."
     (let ((file (car dest))
           (anchor (cdr dest))
           (origin (point-marker)))
-      (unless (equal file source)
+      (unless (or (equal (expand-file-name file) (expand-file-name source))
+                  (file-equal-p file source))
         (if (file-exists-p file)
             (find-file file)
           (my-notes--check-path root file)
@@ -587,10 +588,9 @@ With prefix argument HEADING, call `my-notes-insert-heading-link'."
   "Find links in saved SOURCE whose destinations resolve to TARGET in ROOT."
   (with-temp-buffer
     (insert-file-contents source)
-    (my-notes--prepare-markdown)
     (let ((pattern (concat markdown-regex-link-inline "\\|"
                            markdown-regex-reference-definition))
-          hits)
+          parsed hits)
       ;; A reference definition is one link, regardless of how many
       ;; times its label is used.  Keep the position of each occurrence.
       (while (re-search-forward pattern nil t)
@@ -602,20 +602,28 @@ With prefix argument HEADING, call `my-notes-insert-heading-link'."
                      ((string-search "(" (match-string 6))
                       ;; The regex stops at the first closing paren.
                       ;; Ask Markdown Mode to balance nested parentheses.
+                      (unless parsed
+                        (save-excursion
+                          (save-match-data (my-notes--prepare-markdown)))
+                        (setq parsed t))
                       (nth 3 (markdown-link-at-pos (1+ start))))
                      (t (string-trim (match-string-no-properties 6))))))
           (when-let* ((dest (my-notes--resolve-link root source url))
-                      ((file-equal-p (car dest) target))
-                      ((not (or (markdown-code-block-at-point-p start)
-                                (markdown-in-comment-p start)
-                                (markdown-inline-code-at-point-p start)))))
-            (save-excursion
-              (goto-char start)
-              (push (xref-make
-                     (string-trim (buffer-substring-no-properties (pos-bol) (pos-eol)))
-                     (xref-make-file-location source (line-number-at-pos)
-                                              (- start (pos-bol))))
-                    hits)))))
+                      ((file-equal-p (car dest) target)))
+            (unless parsed
+              (save-excursion
+                (save-match-data (my-notes--prepare-markdown)))
+              (setq parsed t))
+            (unless (or (markdown-code-block-at-point-p start)
+                        (markdown-in-comment-p start)
+                        (markdown-inline-code-at-point-p start))
+              (save-excursion
+                (goto-char start)
+                (push (xref-make
+                       (string-trim (buffer-substring-no-properties (pos-bol) (pos-eol)))
+                       (xref-make-file-location source (line-number-at-pos)
+                                                (- start (pos-bol))))
+                      hits))))))
       (nreverse hits))))
 
 (defun my-notes--collect-backlinks (root target-file)

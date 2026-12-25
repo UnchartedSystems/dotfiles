@@ -27,13 +27,14 @@
       load-prefer-newer t)
 
 ;; Temporarily raise GC threshold during startup, keeping a bounded ceiling.
+;; Leave `gc-cons-percentage' at 0.1 so `ultra-scroll-mode' (initialized on
+;; `after-init-hook') snapshots the real post-startup value.
 (setq gc-cons-threshold (* 128 1024 1024)
-      gc-cons-percentage 0.6)
+      gc-cons-percentage 0.1)
 
 (add-hook 'emacs-startup-hook
           (lambda ()
-            (setq gc-cons-threshold (* 32 1024 1024)
-                  gc-cons-percentage 0.1))
+            (setq gc-cons-threshold (* 32 1024 1024)))
           99)
 
 ;; Disable frame chrome before initial GUI frame creation to avoid resize churn.

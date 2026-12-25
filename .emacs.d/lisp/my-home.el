@@ -31,6 +31,7 @@
 (declare-function my-notes-find "my-notes" ())
 (declare-function my-notes-find-heading "my-notes" ())
 (declare-function my-notes-ripgrep "my-notes" ())
+(declare-function project-overview "my-consult-project" ())
 (declare-function nerd-icons-codicon "nerd-icons" (icon-name &rest args))
 (declare-function nerd-icons-icon-for-file "nerd-icons" (file &rest arg-overrides))
 (declare-function nerd-icons-octicon "nerd-icons" (icon-name &rest args))
@@ -765,6 +766,13 @@ With prefix arg NEW, always spawn a new Ghostel terminal."
   (let ((default-directory (my-home--require-project-at-point)))
     (consult-project-buffer)))
 
+(defun my-home-project-overview ()
+  "Browse buffers and files for the project at point."
+  (interactive)
+  (let* ((default-directory (my-home--require-project-at-point))
+         (project-current-directory-override default-directory))
+    (project-overview)))
+
 (defun my-home-project-ripgrep ()
   "Run `consult-ripgrep' in the project at point."
   (interactive)
@@ -874,6 +882,7 @@ empty `.project' marker file."
    (concat "\\<my-home-mode-map>"
            "\\[my-home-open-at-point] open"
            " | \\[my-home-jump] jump"
+           " | \\[my-home-project-overview] overview"
            " | \\[my-home-project-find-file] file"
            " | \\[my-home-project-notes]/\\[my-home-project-notes-ripgrep] notes"
            " | \\[my-home-project-notes-heading] headings"
@@ -894,9 +903,10 @@ empty `.project' marker file."
    t))
 
 (defconst my-home--header-line-templates
-  '("\\[my-home-open-at-point] open · \\[my-home-jump] jump · \\[my-home-project-find-file] file · \\[my-home-project-notes]/\\[my-home-project-notes-ripgrep] notes · \\[my-home-project-notes-heading] headings · \\[my-home-project-vcs] vcs · \\[my-home-project-ghostel] ghostel · \\[my-home-project-dired] dired · \\[my-home-project-ripgrep] rg · \\[magit-section-toggle] fold · \\[my-home-refresh] refresh · \\[my-home-help] help"
-    "\\[my-home-open-at-point] open · \\[my-home-jump] jump · \\[my-home-project-find-file] file · \\[my-home-project-notes]/\\[my-home-project-notes-ripgrep] notes · \\[my-home-project-vcs] vcs · \\[my-home-project-ghostel] ghostel · \\[my-home-project-dired] dired · \\[my-home-project-ripgrep] rg · \\[magit-section-toggle] fold · \\[my-home-refresh] refresh · \\[my-home-help] help"
-    "\\[my-home-open-at-point] open · \\[my-home-jump] jump · \\[my-home-project-find-file] file · \\[my-home-project-notes]/\\[my-home-project-notes-ripgrep] notes · \\[my-home-project-vcs] vcs · \\[my-home-project-ghostel] ghostel · \\[magit-section-toggle] fold · \\[my-home-help] help"
+  '("\\[my-home-open-at-point] open · \\[my-home-jump] jump · \\[my-home-project-overview] overview · \\[my-home-project-find-file] file · \\[my-home-project-notes]/\\[my-home-project-notes-ripgrep] notes · \\[my-home-project-notes-heading] headings · \\[my-home-project-vcs] vcs · \\[my-home-project-ghostel] ghostel · \\[my-home-project-dired] dired · \\[my-home-project-ripgrep] rg · \\[magit-section-toggle] fold · \\[my-home-refresh] refresh · \\[my-home-help] help"
+    "\\[my-home-open-at-point] open · \\[my-home-jump] jump · \\[my-home-project-overview] overview · \\[my-home-project-find-file] file · \\[my-home-project-notes]/\\[my-home-project-notes-ripgrep] notes · \\[my-home-project-notes-heading] headings · \\[my-home-project-vcs] vcs · \\[my-home-project-dired] dired · \\[my-home-project-ripgrep] rg · \\[magit-section-toggle] fold · \\[my-home-refresh] refresh · \\[my-home-help] help"
+    "\\[my-home-open-at-point] open · \\[my-home-jump] jump · \\[my-home-project-overview] overview · \\[my-home-project-find-file] file · \\[my-home-project-notes]/\\[my-home-project-notes-ripgrep] notes · \\[my-home-project-vcs] vcs · \\[my-home-project-dired] dired · \\[my-home-project-ripgrep] rg · \\[magit-section-toggle] fold · \\[my-home-refresh] refresh · \\[my-home-help] help"
+    "\\[my-home-open-at-point] open · \\[my-home-jump] jump · \\[my-home-project-overview] overview · \\[my-home-project-find-file] file · \\[my-home-project-notes]/\\[my-home-project-notes-ripgrep] notes · \\[my-home-project-vcs] vcs · \\[magit-section-toggle] fold · \\[my-home-help] help"
     "\\[my-home-open-at-point] open · \\[my-home-jump] jump · \\[my-home-project-find-file] file · \\[my-home-project-notes]/\\[my-home-project-notes-ripgrep] notes · \\[my-home-help] help"
     "\\[my-home-open-at-point] open · \\[my-home-jump] jump · \\[my-home-help] help")
   "Responsive header-line hint templates, widest to narrowest.")
@@ -928,6 +938,7 @@ otherwise use `(window-width)'."
   "RET"       #'my-home-open-at-point
   "<mouse-1>" #'my-home-open-at-point
   ";"         #'my-home-jump
+  "o"         #'my-home-project-overview
   "f"         #'my-home-project-find-file
   "n"         #'my-home-project-notes
   "N"         #'my-home-project-notes-ripgrep

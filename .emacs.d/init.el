@@ -227,6 +227,10 @@
    consult-source-recent-file consult-source-project-recent-file
    :preview-key '(:debounce 0.4 any)))
 
+(use-package my-consult-project
+  :ensure nil
+  :commands project-overview)
+
 (use-package embark-consult
   :after (embark consult)
   :hook

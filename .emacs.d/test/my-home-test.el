@@ -65,9 +65,10 @@
         (should (member "~/Plain/" (project-known-project-roots)))
         (should (string-search "Plain" (buffer-string)))))))
 
-(ert-deftest my-home-ret-opens-project-switch-and-o-unbound ()
-  "RET on a project opens `project-switch-project', and `o' is unbound."
-  (should-not (keymap-lookup my-home-mode-map "o"))
+(ert-deftest my-home-ret-switches-and-o-opens-project-overview ()
+  "RET switches projects and o opens the overview for the project at point."
+  (should (eq (keymap-lookup my-home-mode-map "o") #'my-home-project-overview))
+  (should (eq (keymap-lookup my-home-mode-map "b") #'my-home-project-buffer))
   (my-home-test--with-env
     (let ((proj (file-name-as-directory (expand-file-name "Notes" home)))
           called-dir)
@@ -79,7 +80,16 @@
         (cl-letf (((symbol-function 'project-switch-project)
                    (lambda (dir) (setq called-dir dir))))
           (my-home-open-at-point))
-        (should (equal called-dir proj))))))
+        (should (equal called-dir proj))
+        (let ((project-current-directory-override home)
+              overview-dir)
+          (cl-letf (((symbol-function 'project-overview)
+                     (lambda ()
+                       (should (equal default-directory proj))
+                       (setq overview-dir project-current-directory-override))))
+            (call-interactively (local-key-binding "o")))
+          (should (equal overview-dir proj))
+          (should (equal project-current-directory-override home)))))))
 
 (ert-deftest my-home-project-notes-bindings ()
   "`n', `N', and `h' run note commands in the project at point; `H' runs `describe-mode'."
@@ -154,6 +164,7 @@
     (should (string-search "h headings" xwide))
     (should (string-search "g refresh" wide))
     (should (string-search "n/N notes" std))
+    (should (string-search "o overview" std))
     (should (string-search "; jump" std))
     (should (string-search "n/N notes" narrow))
     (should-not (string-search "v vcs" narrow))

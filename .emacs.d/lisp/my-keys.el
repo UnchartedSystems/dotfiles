@@ -171,6 +171,8 @@ With prefix argument GLOBAL (`C-u'), include `global-map' as well."
 
 (defconst my/project-actions
   '(("d" project-dired                "Dirvish"         :replace project-find-dir)
+    ("o" project-overview             "Overview")
+    ("O" project-any-command          "Other")
     ("j" majutsu                      "Majutsu")
     ("m" consult-ghostel-project      "Ghostel")
     ("M" ghostel-project-list-buffers "Ghostel buffers")
@@ -348,6 +350,7 @@ Each entry has the form (KEY COMMAND LABEL [:replace OLD-COMMAND]).")
   "A" 'project-remember-projects-under
   "D" 'project-forget-project
   "f" 'project-find-file
+  "o" 'project-overview
   "n" 'my-notes-find
   "N" 'my-notes-ripgrep
   "d" 'project-dired

@@ -6,6 +6,7 @@
 ;;   -L lisp -l test/my-keys-test.el -f ert-run-tests-batch-and-exit
 
 (require 'ert)
+(require 'ert-x)
 (require 'cl-lib)
 (require 'my-keys)
 
@@ -17,7 +18,7 @@
   (should-not (keymap-lookup mode-specific-map "w ("))
   ;; Non-Meow `C-c' entries coexist cleanly in `mode-specific-map'.
   (should (eq (keymap-lookup mode-specific-map "c") 'cape-prefix-map))
-  (should (eq (keymap-lookup mode-specific-map "SPC") #'completion-at-point))
+  (should (eq (keymap-lookup mode-specific-map "SPC") #'my/complete-at-point))
   ;; Wrapping remains accessible on Meow Normal `s'.
   (should (eq (keymap-lookup meow-normal-state-keymap "s") 'my/wrap-map))
   (should (eq (keymap-lookup meow-normal-state-keymap "s u") #'delete-pair))
@@ -51,6 +52,111 @@
   (should (eq (keymap-lookup mode-specific-map "p a") #'project-remember-project))
   (should (eq (keymap-lookup mode-specific-map "p A") #'project-remember-projects-under))
   (should (eq (keymap-lookup mode-specific-map "p D") #'project-forget-project)))
+
+(defmacro my-keys-test--with-completion (&rest body)
+  "Run BODY in a Normal-mode buffer with a real Vertico minibuffer."
+  (declare (indent 0))
+  `(progn
+     (require 'meow)
+     (require 'corfu)
+     (require 'consult)
+     (require 'orderless)
+     (require 'vertico)
+     (let ((was-enabled vertico-mode)
+           (completion-styles '(orderless basic))
+           (completion-category-defaults nil)
+           (transient-mark-mode t)
+           (meow-keypad-describe-keymap-function nil)
+           (minibuffer-setup-hook (cons #'meow--minibuffer-setup minibuffer-setup-hook)))
+       (unwind-protect
+           (save-window-excursion
+             (unless was-enabled (vertico-mode 1))
+             (with-temp-buffer
+               (switch-to-buffer (current-buffer))
+               (meow-mode 1)
+               (meow--switch-state 'normal)
+               (corfu-mode 1)
+               (insert "al suffix")
+               (goto-char 3)
+               (setq-local completion-at-point-functions
+                           (list (lambda () '(1 3 ("alpha-beta" "alpha-gamma")))))
+               ,@body))
+         (unless was-enabled (vertico-mode -1))))))
+
+(ert-deftest my-keys-completion-orderless-and-insert ()
+  (my-keys-test--with-completion
+    (let ((original-ui completion-in-region-function)
+          (original-options consult--customize-alist)
+          (delete-selection-mode t)
+          callback)
+      (setq-local completion-at-point-functions
+                  (list (lambda ()
+                          (list 1 3 '("alpha-beta" "alpha-gamma")
+                                :exit-function
+                                (lambda (text status)
+                                  (setq callback (list text status (meow--current-state))))))))
+      (push-mark 1 t t)
+      ;; Start from the real leader.  The initial input is "al".
+      (ert-simulate-keys (kbd "SPC SPC beta SPC pha RET")
+        (meow-keypad))
+      (should (equal callback '("alpha-beta" finished normal)))
+      (should (eq (meow--current-state) 'insert))
+      (should-not (region-active-p))
+      (should (= (point) 11))
+      (let ((this-command 'self-insert-command) (last-command-event ?!))
+        (delete-selection-pre-hook)
+        (self-insert-command 1))
+      (should (equal (buffer-string) "alpha-beta! suffix"))
+      (should (eq original-ui completion-in-region-function))
+      (should (eq original-options consult--customize-alist)))))
+
+(ert-deftest my-keys-completion-cancel-without-source-edits ()
+  (my-keys-test--with-completion
+    (let ((tick (buffer-chars-modified-tick))
+          (original-ui completion-in-region-function)
+          (original-options consult--customize-alist))
+      (dolist (keys '("SPC <down> <escape>" "SPC n v RET <escape>" "SPC v C-g"))
+        (ert-simulate-keys (kbd keys)
+          (should (eq 'cancelled (condition-case nil (meow-keypad) (quit 'cancelled))))
+          ;; No fallback C-g from `ert-simulate-keys' was needed.
+          (should (equal unread-command-events '(7 7 7))))
+        (should (= tick (buffer-chars-modified-tick)))
+        (should (= (point) 3))
+        (should (eq (meow--current-state) 'normal))
+        (should (eq original-ui completion-in-region-function))
+        (should (eq original-options consult--customize-alist))))))
+
+(ert-deftest my-keys-completion-single-and-no-match ()
+  (my-keys-test--with-completion
+    (let ((tick (buffer-chars-modified-tick)))
+      (dolist (providers (list nil (list (lambda () '(1 3 ("other"))))))
+        (let ((completion-at-point-functions providers))
+          (my/complete-at-point)
+          (should (eq (meow--current-state) 'normal))))
+      (let ((buffer-read-only t))
+        (should-error (my/complete-at-point) :type 'buffer-read-only))
+      (let ((vertico-mode nil))
+        (should-error (my/complete-at-point) :type 'user-error))
+      ;; A successful provider that bypasses region completion is insufficient.
+      (cl-letf (((symbol-function 'completion-at-point) #'always))
+        (my/complete-at-point))
+      (should (= tick (buffer-chars-modified-tick)))
+      (should (eq (meow--current-state) 'normal)))
+    (setq-local completion-at-point-functions (list (lambda () '(1 3 ("alpha")))))
+    (my/complete-at-point)
+    (should (equal (buffer-string) "alpha suffix"))
+    (should (eq (meow--current-state) 'insert))))
+
+(ert-deftest my-keys-completion-delegates-outside-normal ()
+  (my-keys-test--with-completion
+    (cl-letf (((symbol-function 'completion-at-point)
+               (lambda () (interactive) completion-in-region-function)))
+      (let ((meow--temp-normal t))
+        (should (eq (my/complete-at-point) #'corfu--in-region)))
+      (dolist (state '(insert motion))
+        (meow--switch-state state)
+        (should (eq (my/complete-at-point) #'corfu--in-region))
+        (should (eq (meow--current-state) state))))))
 
 (ert-deftest my-keys-meow-quote-registration ()
   (require 'meow)
@@ -198,6 +304,7 @@
   (require 'jinx)
   (require 'ghostel)
   (should (eq (keymap-lookup corfu-map "SPC") #'corfu-insert-separator))
+  (should (eq (lookup-key corfu-map [remap my/complete-at-point]) #'corfu-complete))
   (should (eq (keymap-lookup corfu-popupinfo-map "M-d") #'corfu-popupinfo-toggle))
   (should (eq (keymap-lookup corfu-popupinfo-map "M-n") #'corfu-popupinfo-scroll-up))
   (should (eq (keymap-lookup isearch-mode-map "C-'") #'avy-isearch))

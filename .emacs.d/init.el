@@ -392,6 +392,16 @@
   (remove-hook 'find-file-hook #'my/enable-diff-hl-once)
   (global-diff-hl-mode 1))
 
+(defun my/diff-hl-eob-height (spec)
+  "Give empty-EOB `diff-hl' fringe indicators normal font height.
+Works around an Emacs 31.1 GUI redisplay bug where a fringe-only
+`before-string' at empty `point-max' combined with
+`display-line-numbers-mode' and positive `line-spacing' collapses the
+row height to `line-spacing' pixels and clips the cursor."
+  (if (and spec (bolp) (eobp))
+      (concat spec (propertize " " 'display '(space :width 0)))
+    spec))
+
 (use-package diff-hl
   :commands (diff-hl-next-hunk diff-hl-previous-hunk diff-hl-revert-hunk)
   :init
@@ -405,6 +415,7 @@
   (diff-hl-global-modes '(not image-mode markdown-mode gfm-mode
                               markdown-view-mode gfm-view-mode))
   :config
+  (advice-add #'diff-hl-fringe-spec :filter-return #'my/diff-hl-eob-height)
   (diff-hl-flydiff-mode 1))
 
 (use-package flymake

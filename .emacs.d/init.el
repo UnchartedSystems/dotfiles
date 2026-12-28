@@ -125,21 +125,9 @@
   :custom
   (history-length 500)
   (history-delete-duplicates t)
-  (savehist-additional-variables '(corfu-history search-ring regexp-search-ring))
+  (savehist-additional-variables '(search-ring regexp-search-ring))
   :init
   (savehist-mode 1))
-
-(use-package corfu
-  :demand t
-  :custom
-  (corfu-cycle t)
-  (corfu-popupinfo-delay '(0.5 . 0.2))
-  :init
-  (setq tab-always-indent 'complete)
-  :config
-  (global-corfu-mode 1)
-  (corfu-history-mode 1)
-  (corfu-popupinfo-mode 1))
 
 ;; Remembers cursor position in closed files
 (use-package saveplace
@@ -215,6 +203,8 @@
 (use-package consult
   :defer t
   :init
+  (setq tab-always-indent 'complete
+        completion-in-region-function #'my/completion-in-region)
   (advice-add #'register-preview :override #'consult-register-window)
   (setq register-preview-delay 0.5
         xref-show-xrefs-function #'consult-xref
@@ -222,6 +212,7 @@
   :config
   (setq consult-narrow-key "<")
   (consult-customize
+   consult-completion-in-region :require-match t :preview-key nil
    consult-theme :preview-key '(:debounce 0.2 any)
    consult-ripgrep consult-git-grep consult-grep consult-man
    consult-bookmark consult-recent-file consult-xref
@@ -784,11 +775,6 @@
   (add-hook 'marginalia-mode-hook
             #'nerd-icons-completion-marginalia-setup)
   (nerd-icons-completion-marginalia-setup))
-
-(use-package nerd-icons-corfu
-  :after corfu
-  :config
-  (add-to-list 'corfu-margin-formatters #'nerd-icons-corfu-formatter))
 
 (set-face-attribute 'default nil :height 175)
 

@@ -12,11 +12,8 @@
 
 (require 'cl-lib)
 
-(defvar consult--customize-alist)
 (defvar embark-transformer-alist)
 (defvar embark--prompter-history)
-(defvar corfu-map)
-(defvar corfu-popupinfo-map)
 (defvar dirvish-mode-map)
 (defvar flymake-mode-map)
 (defvar flymake-show-diagnostics-at-end-of-line)
@@ -32,7 +29,6 @@
 (defvar symex-ide-mode)
 
 (declare-function consult-completion-in-region "consult" (start end table predicate))
-(declare-function corfu-complete "corfu" ())
 (declare-function embark--formatted-bindings "embark" (keymap &optional nested))
 (declare-function flymake-start "flymake" (&optional deferred force))
 (declare-function embark--with-category "embark" (category candidates))
@@ -415,7 +411,7 @@ Each entry has the form (KEY COMMAND LABEL [:replace OLD-COMMAND]).")
 
 ;; Direct `mode-specific-map' (`C-c') bindings live alongside Meow leader keys
 ;; because `meow-leader-define-key' binds into `mode-specific-map' as well.
-(keymap-set mode-specific-map "SPC" 'my/complete-at-point)
+(keymap-set mode-specific-map "SPC" 'completion-at-point)
 (keymap-set mode-specific-map "c"   'cape-prefix-map)
 
 ;;;; Meow States (Leader / Motion / Normal)
@@ -577,43 +573,21 @@ Match literal characters independently of the major mode's string syntax."
 
 ;;;; Completion & Search
 
-(defun my/complete-at-point ()
-  "Complete via the minibuffer in Meow Normal, entering Insert on success.
-In other states use ordinary `completion-at-point'."
-  (interactive)
-  (if (or (not (bound-and-true-p meow-normal-mode))
-          (bound-and-true-p meow--temp-normal))
-      (call-interactively #'completion-at-point)
-    (unless (bound-and-true-p vertico-mode)
+(defun my/completion-in-region (start end table predicate)
+  "Complete START to END via Consult using TABLE and PREDICATE.
+Enter Insert after successful completion from ordinary Meow Normal."
+  (let ((normal (and (bound-and-true-p meow-normal-mode)
+                     (not (bound-and-true-p meow--temp-normal))
+                     (not (minibufferp))))
+        (completion-cycle-threshold nil))
+    (when (and normal (not (bound-and-true-p vertico-mode)))
       (user-error "Enable Vertico for Normal-mode completion"))
-    (require 'consult)
-    ;; A provider can return a non-nil value without completing a region.
-    ;; Only transition after Consult has finished, including the exit callback.
-    (let* (completed
-           (completion-cycle-threshold nil)
-           (consult--customize-alist
-            (cons '(consult-completion-in-region :require-match t :preview-key nil)
-                  consult--customize-alist))
-           (completion-in-region-function
-            (lambda (start end table predicate)
-              (setq completed
-                    (consult-completion-in-region start end table predicate)))))
-      (completion-at-point)
-      (when completed
-        ;; Keep point where the provider left it.  Meow otherwise moves to
-        ;; the beginning of an active selection on entry to Insert.
+    (when (consult-completion-in-region start end table predicate)
+      (when (and normal (bound-and-true-p meow-normal-mode))
+        ;; Preserve the provider's final point even with an active selection.
         (deactivate-mark t)
-        (meow-insert)))))
-
-(with-eval-after-load 'corfu
-  ;; Preserve Corfu's remapping of C-c SPC during an existing completion.
-  (define-key corfu-map [remap my/complete-at-point] #'corfu-complete)
-  (keymap-set corfu-map "SPC" 'corfu-insert-separator))
-
-(with-eval-after-load 'corfu-popupinfo
-  (keymap-set corfu-popupinfo-map "M-d" 'corfu-popupinfo-toggle)
-  (keymap-set corfu-popupinfo-map "M-p" 'corfu-popupinfo-scroll-down)
-  (keymap-set corfu-popupinfo-map "M-n" 'corfu-popupinfo-scroll-up))
+        (meow-insert))
+      t)))
 
 (with-eval-after-load 'isearch
   (keymap-set isearch-mode-map "C-'" 'avy-isearch))

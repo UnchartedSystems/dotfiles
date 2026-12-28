@@ -29,6 +29,7 @@
   (should-not (keymap-lookup meow-motion-state-keymap ";"))
   ;; Nested leader submaps and expanded `SPC ?' help map resolve cleanly.
   (should (eq (keymap-lookup mode-specific-map "d c e") #'cider-eval-defun-at-point))
+  (should (eq (keymap-lookup mode-specific-map "d e t") #'my/flymake-toggle-inline-diagnostics))
   (should (eq (keymap-lookup mode-specific-map "? h") #'helpful-at-point))
   (should (eq (keymap-lookup mode-specific-map "? k") #'my/local-bindings))
   (should (eq (keymap-lookup mode-specific-map "? K") #'my/all-bindings))
@@ -205,6 +206,52 @@
   (should (eq (keymap-lookup jinx-mode-map "C-M-$") #'jinx-languages))
   (should (eq (keymap-lookup ghostel-semi-char-mode-map "s-v") #'ghostel-yank))
   (should (eq (keymap-lookup ghostel-char-mode-map "s-v") #'ghostel-yank)))
+
+(ert-deftest my-keys-flymake-toggle-inline-diagnostics ()
+  (require 'flymake)
+  (cl-letf (((default-value 'flymake-show-diagnostics-at-end-of-line) 'short))
+    (with-temp-buffer
+      (insert "first\nsecond")
+      (setq-local flymake-start-on-flymake-mode nil
+                  flymake-indicator-type 'margins
+                  flymake-diagnostic-functions
+                  (list (lambda (report &rest _)
+                          (funcall report
+                                   (list (flymake-make-diagnostic (current-buffer) 1 6 :warning "first")
+                                         (flymake-make-diagnostic (current-buffer) 7 13 :warning "second"))))))
+      (flymake-mode 1)
+      (cl-labels ((check-display (count)
+                    (let ((ovs (overlays-in (point-min) (point-max))))
+                      (should (= 2 (length (flymake-diagnostics))))
+                      (should (= 2 (cl-count-if (lambda (ov) (overlay-get ov 'before-string)) ovs)))
+                      (should (= count (cl-count-if (lambda (ov) (overlay-get ov 'display)) ovs))))))
+        (flymake-start)
+        (check-display 2)
+        (save-restriction
+          (narrow-to-region 1 6)
+          (call-interactively #'my/flymake-toggle-inline-diagnostics)
+          (should (= 6 (point-max))))
+        (check-display 0)
+        (with-temp-buffer
+          (should (eq flymake-show-diagnostics-at-end-of-line 'short)))
+        (flymake-start)
+        (check-display 0)
+        (my/flymake-toggle-inline-diagnostics)
+        (should-not (local-variable-p 'flymake-show-diagnostics-at-end-of-line))
+        (check-display 2)))))
+
+(ert-deftest my-keys-flymake-toggle-inactive-and-no-default ()
+  (require 'flymake)
+  (cl-letf (((default-value 'flymake-show-diagnostics-at-end-of-line) nil))
+    (with-temp-buffer
+      (should-error (my/flymake-toggle-inline-diagnostics) :type 'user-error)
+      (should-not (local-variable-p 'flymake-show-diagnostics-at-end-of-line))
+      (setq-local flymake-diagnostic-functions nil)
+      (flymake-mode 1)
+      (my/flymake-toggle-inline-diagnostics)
+      (should (eq flymake-show-diagnostics-at-end-of-line 'short))
+      (my/flymake-toggle-inline-diagnostics)
+      (should-not flymake-show-diagnostics-at-end-of-line))))
 
 (ert-deftest my-keys-symex-preserves-embark-act ()
   (require 'symex)

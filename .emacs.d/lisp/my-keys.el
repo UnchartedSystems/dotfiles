@@ -18,6 +18,7 @@
 (defvar corfu-popupinfo-map)
 (defvar dirvish-mode-map)
 (defvar flymake-mode-map)
+(defvar flymake-show-diagnostics-at-end-of-line)
 (defvar ghostel-char-mode-map)
 (defvar ghostel-semi-char-mode-map)
 (defvar isearch-mode-map)
@@ -30,6 +31,7 @@
 (defvar symex-ide-mode)
 
 (declare-function embark--formatted-bindings "embark" (keymap &optional nested))
+(declare-function flymake-start "flymake" (&optional deferred force))
 (declare-function embark--with-category "embark" (category candidates))
 (declare-function meow-leader-define-key "meow-helpers" (&rest keybinds))
 (declare-function meow-motion-define-key "meow-helpers" (&rest keybinds))
@@ -236,7 +238,8 @@ Each entry has the form (KEY COMMAND LABEL [:replace OLD-COMMAND]).")
   "r" 'eglot-rename
   "f" 'eglot-format-buffer
   "d" 'consult-flymake
-  "D" 'flymake-show-project-diagnostics)
+  "D" 'flymake-show-project-diagnostics
+  "t" 'my/flymake-toggle-inline-diagnostics)
 
 (defvar-keymap my/leader-cider-map
   :prefix 'my/leader-cider-map
@@ -609,6 +612,25 @@ Match literal characters independently of the major mode's string syntax."
     (put cmd 'repeat-map 'my/winner-repeat-map)))
 
 ;;;; Diagnostics & Writing
+
+(defun my/flymake-toggle-inline-diagnostics ()
+  "Toggle end-of-line Flymake messages in this buffer, keeping margin markers."
+  (interactive)
+  (unless (bound-and-true-p flymake-mode)
+    (user-error "Flymake is inactive in this buffer"))
+  (if flymake-show-diagnostics-at-end-of-line
+      (progn
+        (setq-local flymake-show-diagnostics-at-end-of-line nil)
+        ;; Flymake skips cleanup of existing summaries when display is off.
+        (save-restriction
+          (widen)
+          (remove-overlays nil nil 'flymake--eol-overlay t))
+        (message "Inline diagnostics hidden"))
+    (kill-local-variable 'flymake-show-diagnostics-at-end-of-line)
+    (unless flymake-show-diagnostics-at-end-of-line
+      (setq-local flymake-show-diagnostics-at-end-of-line 'short))
+    (flymake-start)
+    (message "Inline diagnostics shown")))
 
 (with-eval-after-load 'flymake
   (keymap-set flymake-mode-map "M-n" 'flymake-goto-next-error)

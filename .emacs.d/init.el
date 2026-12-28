@@ -89,7 +89,11 @@
      ;; "OPENAI_API_KEY" "ANTHROPIC_API_KEY"
      ))
   :config
-  (exec-path-from-shell-initialize))
+  (exec-path-from-shell-initialize)
+  ;; Prefer a PATH installation over the Emacs-local native binary.
+  (let ((bin (expand-file-name "var/clojure-lsp/bin" user-emacs-directory)))
+    (when (file-executable-p (expand-file-name "clojure-lsp" bin))
+      (add-to-list 'exec-path bin t))))
 
 ;;;; Completion & Menu Packages
 
@@ -299,6 +303,14 @@
 ;; Clojure
 
 (use-package clojure-mode :defer t)
+
+(use-package my-clojure
+  :ensure nil
+  :commands my/clojure-babashka-p
+  :hook (clojure-mode . my/clojure-setup)
+  :init
+  (add-to-list 'magic-fallback-mode-alist
+               '(my/clojure-babashka-p . clojure-mode)))
 
 (use-package cider
   :commands (cider-quit

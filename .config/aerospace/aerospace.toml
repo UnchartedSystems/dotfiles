@@ -8,10 +8,11 @@ config-version = 2
 # Available commands: https://nikitabobko.github.io/AeroSpace/commands
 after-login-command = []
 
-# You can use it to add commands that run after AeroSpace startup.
-# 'after-startup-command' is run after 'after-login-command'
-# Available commands : https://nikitabobko.github.io/AeroSpace/commands
-after-startup-command = ['workspace A']
+# Focus A, then move windows AeroSpace initially placed on 1.
+after-startup-command = [
+    'workspace A',
+    'exec-and-forget /bin/zsh -f ~/.config/aerospace/startup-windows.zsh > ~/Library/Logs/aerospace-startup.log 2>&1',
+]
 
 # Start AeroSpace at login
 start-at-login = true
@@ -220,4 +221,3 @@ cmd-ctrl-alt-shift-v = 'move-node-to-workspace V --focus-follows-window'
 cmd-ctrl-alt-tab = 'focus-monitor --wrap-around next'
 # See: https://nikitabobko.github.io/AeroSpace/commands#move-node-to-monitor
 cmd-ctrl-alt-shift-tab = 'move-node-to-monitor --wrap-around next'
-

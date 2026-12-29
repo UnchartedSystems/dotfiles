@@ -433,16 +433,19 @@ row height to `line-spacing' pixels and clips the cursor."
   :mode ("\\.glsl\\'" "\\.vert\\'" "\\.frag\\'"))
 
 ;; Markdown & Project Notes
-(defun my/markdown-eglot-ensure ()
-  "Start Eglot (`marksman') for local Markdown files inside a project."
-  ;; Marksman advertises a document-wide TOC code action at every cursor
-  ;; position; suppress passive hints while keeping `eglot-code-actions' usable.
-  (setq-local eglot-code-action-indications nil)
-  (when (and buffer-file-name
-             (not (file-remote-p buffer-file-name))
-             (executable-find "marksman")
-             (project-current))
-    (eglot-ensure)))
+(use-package my-markdown-perf
+  :ensure nil
+  :commands (my/markdown-perf-setup-buffer
+             my/markdown-eglot-ensure
+             my/markdown-jinx-maybe
+             my/markdown-perf-setup
+             my/markdown-perf-setup-eglot)
+  :hook (markdown-mode . my/markdown-perf-setup-buffer)
+  :init
+  (with-eval-after-load 'markdown-mode
+    (my/markdown-perf-setup))
+  (with-eval-after-load 'eglot
+    (my/markdown-perf-setup-eglot)))
 
 (use-package eglot
   :ensure nil
@@ -512,7 +515,7 @@ row height to `line-spacing' pixels and clips the cursor."
 
 (use-package jinx
   :commands (jinx-next jinx-previous)
-  :hook (markdown-mode . jinx-mode))
+  :hook (markdown-mode . my/markdown-jinx-maybe))
 
 (dolist (cmd '(my/jinx-add-word
                my/jinx-remove-word

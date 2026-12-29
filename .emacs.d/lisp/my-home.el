@@ -23,6 +23,7 @@
 (declare-function elpaca-manager "elpaca-manager" (&optional recache))
 (declare-function magit-status-setup-buffer "magit-status" (&optional directory))
 (declare-function majutsu-log "majutsu-log" (&optional directory))
+(declare-function my/env-require-ready "my-env" (&optional program))
 (declare-function my-notes-find "my-notes" ())
 (declare-function my-notes-find-heading "my-notes" ())
 (declare-function my-notes-ripgrep "my-notes" ())
@@ -34,6 +35,7 @@
 (defvar avy-action)
 (defvar avy-all-windows)
 (defvar avy-command)
+(defvar nrepl-project-dir)
 
 ;;;; Customization
 
@@ -744,21 +746,62 @@ Optional BEG and END bound the scan region."
   (interactive)
   (consult-ripgrep (my-home--require-project-at-point)))
 
+(defconst my-home--clojure-build-files
+  '("deps.edn" "project.clj" "bb.edn" "shadow-cljs.edn" "build.boot" "squint.edn")
+  "Build files used to establish a persistent project buffer for CIDER.")
+
+(defun my-home--cider-live-repl (root)
+  "Return a live CIDER REPL buffer whose project root equals ROOT, or nil."
+  (let ((norm-root (if (file-remote-p root)
+                       (file-name-as-directory root)
+                     (my-home--normalize-dir root))))
+    (seq-find
+     (lambda (buf)
+       (when (buffer-live-p buf)
+         (with-current-buffer buf
+           (and (derived-mode-p 'cider-repl-mode)
+                (let ((proc (get-buffer-process buf)))
+                  (and proc (process-live-p proc)))
+                (let* ((dir (or (and (boundp 'nrepl-project-dir) nrepl-project-dir)
+                                default-directory))
+                       (repl-root (and dir
+                                       (if (file-remote-p dir)
+                                           (file-name-as-directory dir)
+                                         (my-home--normalize-dir dir)))))
+                  (equal norm-root repl-root))))))
+     (buffer-list))))
+
+(defun my-home--cider-context-buffer (root)
+  "Return a persistent buffer in ROOT suitable for invoking `cider-jack-in'."
+  (or (cl-some (lambda (name)
+                 (let ((file (expand-file-name name root)))
+                   (when (file-regular-p file)
+                     (or (find-buffer-visiting file)
+                         (find-file-noselect file)))))
+               my-home--clojure-build-files)
+      (seq-find
+       (lambda (buf)
+         (when-let* ((file (buffer-file-name buf)))
+           (and (not (file-remote-p file))
+                (equal (my-home--normalize-dir (file-name-directory file))
+                       (my-home--normalize-dir root)))))
+       (buffer-list))
+      (dired-noselect root)))
+
 (defun my-home-project-cider ()
-  "Switch to an existing CIDER REPL for the project at point, or jack in."
+  "Switch to a live CIDER REPL for the project at point, or jack in."
   (interactive)
   (let* ((root (my-home--require-project-at-point))
-         (repl (seq-find
-                (lambda (buf)
-                  (with-current-buffer buf
-                    (and (derived-mode-p 'cider-repl-mode)
-                         (equal root (my-home--match-project-root
-                                      default-directory (list root))))))
-                (buffer-list))))
+         (repl (my-home--cider-live-repl root)))
     (if repl
         (switch-to-buffer repl)
-      (let ((default-directory root))
-        (call-interactively #'cider-jack-in)))))
+      (let ((ctx (my-home--cider-context-buffer root)))
+        (with-current-buffer ctx
+          (require 'my-env)
+          (my/env-require-ready
+           (when (file-regular-p (expand-file-name "deps.edn" root))
+             "clojure"))
+          (call-interactively #'cider-jack-in))))))
 
 (defun my-home--known-root-matches (root)
   "Return entries from `project-known-project-roots' matching normalized ROOT."

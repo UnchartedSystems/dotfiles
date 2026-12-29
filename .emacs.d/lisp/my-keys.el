@@ -277,6 +277,14 @@ Each entry has the form (KEY COMMAND LABEL [:replace OLD-COMMAND]).")
   "u" 'cider-ns-refresh
   "f" 'cider-format-buffer)
 
+(defvar-keymap my/leader-env-map
+  :prefix 'my/leader-env-map
+  "a" 'envrc-allow
+  "d" 'envrc-deny
+  "r" 'envrc-reload
+  "l" 'envrc-show-log
+  "i" 'my/env-inspect)
+
 (defvar-keymap my/leader-hunks-map
   :prefix 'my/leader-hunks-map
   "n" 'diff-hl-next-hunk
@@ -298,7 +306,8 @@ Each entry has the form (KEY COMMAND LABEL [:replace OLD-COMMAND]).")
   "B" 'difftastic-buffers
   "h" 'my/leader-hunks-map
   "e" 'my/leader-eglot-map
-  "c" 'my/leader-cider-map)
+  "c" 'my/leader-cider-map
+  "v" 'my/leader-env-map)
 
 (defvar-keymap my/leader-files-map
   :prefix 'my/leader-files-map

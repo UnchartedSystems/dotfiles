@@ -554,4 +554,21 @@
         (should-not (my-notes--backlinks-in-file root unrelated target))
         (should (= prepares 0))))))
 
+(ert-deftest my-notes-rg-preserves-buffer-local-env ()
+  "`my-notes--rg' preserves buffer-local `exec-path' and `process-environment' inside `with-temp-buffer'."
+  (my-notes-test--project
+    (let (seen-exec-path seen-env)
+      (with-temp-buffer
+        (setq-local exec-path (cons "/nix/store/fake-rg/bin" exec-path))
+        (setq-local process-environment (cons "MY_NOTES_TEST_ENV=project" process-environment))
+        (cl-letf (((symbol-function 'process-file)
+                   (lambda (&rest _)
+                     (setq seen-exec-path exec-path
+                           seen-env (getenv "MY_NOTES_TEST_ENV"))
+                     (insert "./a.md\0")
+                     0)))
+          (should (equal (my-notes--rg root "--files") '("./a.md")))))
+      (should (equal (car seen-exec-path) "/nix/store/fake-rg/bin"))
+      (should (equal seen-env "project")))))
+
 ;;; my-notes-test.el ends here

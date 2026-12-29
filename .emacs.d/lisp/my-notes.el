@@ -172,10 +172,14 @@ Leave unaddressable headings empty, even when repeated."
 
 (defun my-notes--rg (root &rest args)
   "Run ripgrep with ARGS in ROOT and return its NUL-separated records."
-  (let ((default-directory root))
+  (let ((default-directory root)
+        (env process-environment)
+        (ep exec-path))
     (with-temp-buffer
-      (let ((status (apply #'process-file "rg" nil t nil "--null" "--color" "never"
-                           (append my-notes--rg-options args '(".")))))
+      (let* ((process-environment env)
+             (exec-path ep)
+             (status (apply #'process-file "rg" nil t nil "--null" "--color" "never"
+                            (append my-notes--rg-options args '(".")))))
         (pcase status
           (0 (split-string (buffer-string) "\0" t))
           (1 nil)

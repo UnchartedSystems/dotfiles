@@ -78,6 +78,7 @@
 
 (use-package exec-path-from-shell
   :if (eq system-type 'darwin)
+  :ensure (:wait t)
   :demand t
   :custom
   (exec-path-from-shell-shell-name my/fish-shell)
@@ -86,11 +87,23 @@
    '("PATH" "MANPATH" "LANG" "LC_ALL"
      "SSH_AUTH_SOCK" "JAVA_HOME" "JJ_CONFIG"))
   :config
-  (exec-path-from-shell-initialize)
-  ;; Prefer a PATH installation over the Emacs-local native binary.
-  (let ((bin (expand-file-name "var/clojure-lsp/bin" user-emacs-directory)))
-    (when (file-executable-p (expand-file-name "clojure-lsp" bin))
-      (add-to-list 'exec-path bin t))))
+  (exec-path-from-shell-initialize))
+
+(use-package envrc
+  :ensure (:wait t)
+  :demand t
+  :custom
+  (envrc-show-summary-in-minibuffer nil)
+  :config
+  (envrc-global-mode 1))
+
+(use-package my-env
+  :ensure nil
+  :commands (my/env-devenv-root
+             my/env-status
+             my/env-executable-find
+             my/env-require-ready
+             my/env-inspect))
 
 ;;;; Completion & Menu Packages
 
@@ -404,6 +417,10 @@ row height to `line-spacing' pixels and clips the cursor."
 ;; GLSL
 (use-package glsl-mode
   :mode ("\\.glsl\\'" "\\.vert\\'" "\\.frag\\'"))
+
+;; Nix
+(use-package nix-mode
+  :mode "\\.nix\\'")
 
 ;; Markdown & Project Notes
 (use-package my-markdown-perf

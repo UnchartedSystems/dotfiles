@@ -32,6 +32,11 @@
   ;; Nested leader submaps and expanded `SPC ?' help map resolve cleanly.
   (should (eq (keymap-lookup mode-specific-map "d c e") #'cider-eval-defun-at-point))
   (should (eq (keymap-lookup mode-specific-map "d e t") #'my/flymake-toggle-inline-diagnostics))
+  (should (eq (keymap-lookup mode-specific-map "d v a") #'envrc-allow))
+  (should (eq (keymap-lookup mode-specific-map "d v d") #'envrc-deny))
+  (should (eq (keymap-lookup mode-specific-map "d v r") #'envrc-reload))
+  (should (eq (keymap-lookup mode-specific-map "d v l") #'envrc-show-log))
+  (should (eq (keymap-lookup mode-specific-map "d v i") #'my/env-inspect))
   (should (eq (keymap-lookup mode-specific-map "? h") #'helpful-at-point))
   (should (eq (keymap-lookup mode-specific-map "? k") #'my/local-bindings))
   (should (eq (keymap-lookup mode-specific-map "? K") #'my/all-bindings))

@@ -9,6 +9,9 @@
 (require 'cl-lib)
 (require 'my-home)
 
+(defvar nrepl-project-dir)
+(declare-function cider-repl-mode "cider-repl" ())
+
 (defmacro my-home-test--with-env (&rest body)
   "Run BODY with isolated project list, home buffer, and fake HOME directory."
   (declare (indent 0))
@@ -245,6 +248,69 @@
               (should (equal (my-home--project-at-point) proj))))
         (when (buffer-live-p buf)
           (kill-buffer buf))))))
+
+(ert-deftest my-home-project-cider-uses-project-buffer-and-exact-live-repl ()
+  "`my-home-project-cider' jacks in from `deps.edn' buffer and matches exact live REPLs."
+  (require 'cider)
+  (my-home-test--with-env
+    (let* ((proj (file-name-as-directory (expand-file-name "Katak" home)))
+           (sub (file-name-as-directory (expand-file-name "sub" proj)))
+           (deps (expand-file-name "deps.edn" proj))
+           (nested-repl (generate-new-buffer "*cider-repl sub*"))
+           (dead-repl (generate-new-buffer "*cider-repl dead*"))
+           (live-repl (generate-new-buffer "*cider-repl live*"))
+           jack-in-buf
+           jack-in-env-checked
+           switched-buf)
+      (make-directory sub t)
+      (write-region "" nil (expand-file-name ".project" proj) nil 'silent)
+      (write-region "{}\n" nil deps nil 'silent)
+      (project-remember-project (project-current nil proj))
+      (unwind-protect
+          (progn
+            ;; Nested subproject REPL and dead REPL must not match parent PROJ.
+            (with-current-buffer nested-repl
+              (cider-repl-mode)
+              (setq default-directory sub
+                    nrepl-project-dir sub))
+            (with-current-buffer dead-repl
+              (cider-repl-mode)
+              (setq default-directory proj
+                    nrepl-project-dir proj))
+            (with-current-buffer (my-home-open)
+              (cl-letf (((symbol-function 'get-buffer-process)
+                         (lambda (buf) (and (eq buf nested-repl) 'fake-proc)))
+                        ((symbol-function 'process-live-p)
+                         (lambda (p) (eq p 'fake-proc)))
+                        ((symbol-function 'my/env-require-ready)
+                         (lambda (&optional prog)
+                           (setq jack-in-env-checked (cons (buffer-file-name) prog))
+                           t))
+                        ((symbol-function 'cider-jack-in)
+                         (lambda (&rest _)
+                           (interactive)
+                           (setq jack-in-buf (current-buffer)))))
+                (my-home-project-cider))
+              (should (buffer-live-p jack-in-buf))
+              (should (equal (buffer-file-name jack-in-buf) deps))
+              (should (equal jack-in-env-checked (cons deps "clojure")))
+
+              ;; An exact-matching live REPL is switched to directly.
+              (with-current-buffer live-repl
+                (cider-repl-mode)
+                (setq default-directory proj
+                      nrepl-project-dir proj))
+              (cl-letf (((symbol-function 'get-buffer-process)
+                         (lambda (buf) (and (eq buf live-repl) 'live-proc)))
+                        ((symbol-function 'process-live-p)
+                         (lambda (p) (eq p 'live-proc)))
+                        ((symbol-function 'switch-to-buffer)
+                         (lambda (buf &rest _) (setq switched-buf buf))))
+                (my-home-project-cider))
+              (should (eq switched-buf live-repl))))
+        (dolist (b (list nested-repl dead-repl live-repl (find-buffer-visiting deps)))
+          (when (buffer-live-p b)
+            (kill-buffer b)))))))
 
 (provide 'my-home-test)
 ;;; my-home-test.el ends here

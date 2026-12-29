@@ -21,6 +21,10 @@ function ec --description "Open a file in a new Emacs frame"
     end
 end
 
-
 # Added by Antigravity CLI installer
 set -gx PATH "/Users/dan/.local/bin" $PATH
+
+
+if status is-interactive
+    direnv hook fish | source
+end	

@@ -5,3 +5,5 @@
 # Please adapt and uncomment the following lines:
 #	name = Dan Whitaker
 #	email = dan@uncharted.systems
+[core]
+	excludesfile = /Users/dan/.gitignore_global

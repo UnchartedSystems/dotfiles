@@ -69,7 +69,7 @@
 (add-to-list 'load-path (expand-file-name "lisp" user-emacs-directory))
 
 (defvar my/fish-shell "/opt/local/bin/fish"
-  "Fish executable used for macOS environment import and Ghostel.")
+  "Fish executable used for macOS environment import.")
 
 ;; macOS input
 (when (eq system-type 'darwin)
@@ -84,10 +84,7 @@
   (exec-path-from-shell-arguments '("-l"))
   (exec-path-from-shell-variables
    '("PATH" "MANPATH" "LANG" "LC_ALL"
-     "SSH_AUTH_SOCK" "JAVA_HOME" "JJ_CONFIG"
-     ;; Uncomment as needed for `agent-shell':
-     ;; "OPENAI_API_KEY" "ANTHROPIC_API_KEY"
-     ))
+     "SSH_AUTH_SOCK" "JAVA_HOME" "JJ_CONFIG"))
   :config
   (exec-path-from-shell-initialize)
   ;; Prefer a PATH installation over the Emacs-local native binary.
@@ -234,17 +231,6 @@
 
 ;;;; Development
 
-;; Essential to have a REPL MCP for long time horizon LISP dev:
-;; https://github.com/bhauman/clojure-mcp
-
-(use-package agent-shell
-  :commands agent-shell
-  :config
-  (setq agent-shell-openai-authentication
-        (agent-shell-openai-make-authentication :login t)
-        agent-shell-preferred-agent-config
-        (agent-shell-openai-make-codex-config)))
-
 (use-package rainbow-delimiters
   :hook ((prog-mode . rainbow-delimiters-mode)))
 
@@ -261,7 +247,8 @@
 (use-package eldoc-box
   :commands eldoc-box-help-at-point)
 
-;; Terminal
+;; Embedded TUI backend (used passively by Majutsu for `jj arrange' and
+;; jj's `:builtin' diff editor)
 
 (defun my/ghostel-setup ()
   "Disable Meow locally inside Ghostel buffers."
@@ -269,29 +256,15 @@
     (meow-mode -1)))
 
 (use-package ghostel
-  :commands (ghostel ghostel-status-next)
+  :defer t
   :hook (ghostel-mode . my/ghostel-setup)
   :custom
-  (ghostel-shell (if (eq system-type 'darwin)
-                     my/fish-shell
-                   (list my/fish-shell "--login" "--interactive")))
   (ghostel-detect-password-prompts nil)
-  (ghostel-enable-osc52 t)
-  :config
-  (ghostel-status-indicator-mode 1))
-
-(use-package consult-ghostel
-  :ensure (:host github :repo "dakra/ghostel"
-           :files ("extensions/consult-ghostel/consult-ghostel.el"))
-  :commands (consult-ghostel consult-ghostel-project consult-ghostel-status)
-  :init
-  (with-eval-after-load 'ghostel
-    (with-eval-after-load 'consult
-      (require 'consult-ghostel)))
-  :config
-  (consult-ghostel-mode 1))
+  (ghostel-enable-osc52 t))
 
 ;; Clojure
+;; Essential to have a REPL MCP for long time horizon LISP dev:
+;; https://github.com/bhauman/clojure-mcp
 
 (use-package clojure-mode :defer t)
 

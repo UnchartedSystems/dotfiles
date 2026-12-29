@@ -303,7 +303,7 @@
   (should (eq (keymap-global-lookup "s-;") #'embark-act))
   (should (eq (keymap-global-lookup "s-m") #'embark-dwim))
   (should (eq (keymap-global-lookup "s-h") #'eldoc-box-help-at-point))
-  (should (eq (keymap-global-lookup "C-x m") #'consult-ghostel))
+  (should-not (eq (keymap-global-lookup "C-x m") #'consult-ghostel))
   (should (eq (keymap-global-lookup "s-a") #'avy-goto-char-timer))
   (should (eq (keymap-global-lookup "s-s") #'my/avy-goto-delimiter))
   (should (eq (keymap-global-lookup "C-h C-d") #'helpful-at-point))
@@ -457,8 +457,12 @@
   ;; Empty keymap produces nil candidates and a friendly user-error.
   (should-not (my/keys--format-candidates (make-sparse-keymap)))
   (should-error (my/keys--search-keymap (make-sparse-keymap)) :type 'user-error)
-  ;; Dead `SPC j' ("H-j") binding is removed.
+  ;; Dead `SPC j' ("H-j") and removed `SPC t' / Ghostel project bindings stay absent.
   (should-not (keymap-lookup mode-specific-map "j"))
+  (should-not (keymap-lookup mode-specific-map "t"))
+  (should-not (keymap-lookup mode-specific-map "p t"))
+  (should-not (assq 'consult-ghostel-project project-switch-commands))
+  (should-not (assq 'ghostel-project-list-buffers project-switch-commands))
   ;; Flymake owns M-n/M-p; Jinx navigation lives under `SPC k ]' and `SPC k ['.
   (should (eq (keymap-lookup flymake-mode-map "M-n") #'flymake-goto-next-error))
   (should (eq (keymap-lookup flymake-mode-map "M-p") #'flymake-goto-prev-error))

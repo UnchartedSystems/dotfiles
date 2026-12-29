@@ -3,8 +3,8 @@
 ;;; Commentary:
 ;; A lightweight, keyboard-driven home buffer built on `magit-section' that
 ;; replaces `emacs-dashboard'.  Shows all `project.el' projects with async
-;; Jujutsu/Git status and live session badges, active Ghostel/CIDER/agent-shell
-;; buffers, recent files, bookmarks, and quick actions.
+;; Jujutsu/Git status and live session badges, active CIDER REPL buffers,
+;; recent files, bookmarks, and quick actions.
 
 ;;; Code:
 
@@ -16,16 +16,11 @@
 (require 'recentf)
 (require 'subr-x)
 
-(declare-function agent-shell "agent-shell" (&optional arg))
 (declare-function avy-process "avy" (candidates &optional overlay-fn cleanup-fn))
 (declare-function cider-jack-in "cider" (params))
 (declare-function consult-project-buffer "consult" ())
 (declare-function consult-ripgrep "consult" (&optional dir initial))
 (declare-function elpaca-manager "elpaca-manager" (&optional recache))
-(declare-function ghostel "ghostel" (&optional arg))
-(declare-function ghostel-project "ghostel-project" (&optional arg))
-(declare-function ghostel-project-new "ghostel-project" ())
-(declare-function ghostel-status-buffer-state "ghostel-status" (buffer &optional states))
 (declare-function magit-status-setup-buffer "magit-status" (&optional directory))
 (declare-function majutsu-log "majutsu-log" (&optional directory))
 (declare-function my-notes-find "my-notes" ())
@@ -81,8 +76,6 @@ of not reflecting unsnapshotted edits."
   '(("Open init.el"   "nf-cod-settings_gear" my-home--open-init-file)
     ("Add project"    "nf-cod-new_folder"    my-home-add-project)
     ("Switch project" "nf-cod-folder"        project-switch-project)
-    ("New Ghostel"    "nf-cod-terminal"      ghostel)
-    ("Agent Shell"    "nf-cod-sparkle"       agent-shell)
     ("Elpaca manager" "nf-cod-package"       elpaca-manager)
     ("Scratch buffer" "nf-cod-edit"          scratch-buffer))
   "List of quick actions shown in the Quick Actions section.
@@ -381,19 +374,11 @@ Results are ignored if GENERATION no longer matches `my-home--vcs-generation'."
           (setq best root)))
       best)))
 
-(defun my-home--ghostel-state (buf)
-  "Return Ghostel urgency state symbol for BUF, or nil."
-  (when (fboundp 'ghostel-status-buffer-state)
-    (ignore-errors
-      (ghostel-status-buffer-state buf '(blocked error done working idle)))))
-
 (defun my-home--collect-live-state (roots)
   "Scan live buffers and group sessions and project buffers for ROOTS."
   (let ((sessions nil)
         (proj-bufs (make-hash-table :test #'equal))
-        (proj-ghostel (make-hash-table :test #'equal))
-        (proj-cider (make-hash-table :test #'equal))
-        (proj-agent (make-hash-table :test #'equal)))
+        (proj-cider (make-hash-table :test #'equal)))
     (dolist (buf (buffer-list))
       (let ((name (buffer-name buf)))
         (unless (or (string-prefix-p " " name)
@@ -404,61 +389,25 @@ Results are ignored if GENERATION no longer matches `my-home--vcs-generation'."
                             default-directory))
                    (root (my-home--match-project-root dir roots)))
               (cond
-               ((derived-mode-p 'ghostel-mode)
-                (let ((st (my-home--ghostel-state buf)))
-                  (push (list :kind 'ghostel :buffer buf :project root :status st)
-                        sessions)
-                  (when root
-                    (push (cons buf st) (gethash root proj-ghostel)))))
                ((derived-mode-p 'cider-repl-mode)
                 (push (list :kind 'cider :buffer buf :project root) sessions)
                 (when root
                   (push buf (gethash root proj-cider))))
-               ((derived-mode-p 'agent-shell-mode)
-                (push (list :kind 'agent :buffer buf :project root) sessions)
-                (when root
-                  (push buf (gethash root proj-agent))))
                ((and root (or buffer-file-name (derived-mode-p 'dired-mode)))
                 (push buf (gethash root proj-bufs)))))))))
     (list :sessions (nreverse sessions)
           :proj-bufs proj-bufs
-          :proj-ghostel proj-ghostel
-          :proj-cider proj-cider
-          :proj-agent proj-agent)))
-
-(defun my-home--status-face (state)
-  "Return face for Ghostel urgency STATE."
-  (pcase state
-    ((or 'blocked 'error) 'error)
-    ('done                'warning)
-    ('working             'success)
-    (_                    'shadow)))
+          :proj-cider proj-cider)))
 
 (defun my-home--format-project-badges (root live)
   "Return inline live session/buffer badges for project ROOT from LIVE."
   (let* ((bufs (gethash root (plist-get live :proj-bufs)))
-         (ghostels (gethash root (plist-get live :proj-ghostel)))
          (ciders (gethash root (plist-get live :proj-cider)))
-         (agents (gethash root (plist-get live :proj-agent)))
          (badges nil))
     (when bufs
       (push (propertize (format "[%d buf]" (length bufs)) 'face 'shadow) badges))
-    (when ghostels
-      (let* ((st (cl-find-if
-                  (lambda (priority)
-                    (cl-some (lambda (x) (eq (cdr x) priority)) ghostels))
-                  '(blocked error done working)))
-             (label (if (memq st '(blocked error done))
-                        (format "[G:%s]" st)
-                      (format "[G%s]" (if (> (length ghostels) 1)
-                                          (number-to-string (length ghostels))
-                                        "")))))
-        (push (propertize label 'face (if st (my-home--status-face st) 'shadow))
-              badges)))
     (when ciders
       (push (propertize "[REPL]" 'face 'font-lock-type-face) badges))
-    (when agents
-      (push (propertize "[AI]" 'face 'font-lock-keyword-face) badges))
     (string-join (nreverse badges) " ")))
 
 ;;;; Rendering
@@ -466,21 +415,13 @@ Results are ignored if GENERATION no longer matches `my-home--vcs-generation'."
 (defun my-home--insert-banner (roots live)
   "Insert compact top banner summarizing ROOTS and LIVE sessions."
   (let* ((sessions (plist-get live :sessions))
-         (n-ghostel (cl-count 'ghostel sessions :key (lambda (s) (plist-get s :kind))))
-         (n-cider   (cl-count 'cider   sessions :key (lambda (s) (plist-get s :kind))))
-         (n-agent   (cl-count 'agent   sessions :key (lambda (s) (plist-get s :kind))))
+         (n-cider (cl-count 'cider sessions :key (lambda (s) (plist-get s :kind))))
          (parts (delq nil
                       (list (format "%d %s" (length roots)
                                     (if (= (length roots) 1) "project" "projects"))
-                            (when (> n-ghostel 0)
-                              (format "%d %s" n-ghostel
-                                      (if (= n-ghostel 1) "terminal" "terminals")))
                             (when (> n-cider 0)
                               (format "%d %s" n-cider
                                       (if (= n-cider 1) "REPL" "REPLs")))
-                            (when (> n-agent 0)
-                              (format "%d %s" n-agent
-                                      (if (= n-agent 1) "agent" "agents")))
                             (format "Emacs %s" emacs-version)))))
     (insert (my-home--icon 'codicon "nf-cod-home" 'font-lock-keyword-face)
             (propertize "Mission Control" 'face '(bold magit-section-heading))
@@ -542,18 +483,12 @@ Results are ignored if GENERATION no longer matches `my-home--vcs-generation'."
         (let* ((kind (plist-get s :kind))
                (buf (plist-get s :buffer))
                (root (plist-get s :project))
-               (st (plist-get s :status))
                (tag (pcase kind
-                      ('ghostel (propertize "ghostel" 'face 'font-lock-string-face))
-                      ('cider   (propertize "cider  " 'face 'font-lock-type-face))
-                      ('agent   (propertize "agent  " 'face 'font-lock-keyword-face))))
-               (st-str (when st
-                         (concat " " (propertize (format "[%s]" st)
-                                                 'face (my-home--status-face st)))))
+                      ('cider (propertize "cider" 'face 'font-lock-type-face))))
                (proj-str (when root
                            (concat "  " (propertize (my-home--project-name root) 'face 'shadow)))))
           (magit-insert-section (my-home-buffer-section buf)
-            (insert "  " tag "  " (buffer-name buf) (or st-str "") (or proj-str "") "\n"))))
+            (insert "  " tag "  " (buffer-name buf) (or proj-str "") "\n"))))
       (insert "\n"))))
 
 (defun my-home--insert-recents ()
@@ -789,18 +724,6 @@ Optional BEG and END bound the scan region."
      (t
       (user-error "No .jj or .git repository in %s" (abbreviate-file-name root))))))
 
-(defun my-home-project-ghostel (&optional new)
-  "Switch to or start a Ghostel terminal in the project at point.
-With prefix arg NEW, always spawn a new Ghostel terminal."
-  (interactive "P")
-  (my-home--with-project-at-point
-    (if new (ghostel-project-new) (ghostel-project))))
-
-(defun my-home-project-ghostel-new ()
-  "Spawn a new Ghostel terminal in the project at point."
-  (interactive)
-  (my-home-project-ghostel t))
-
 (defun my-home-project-dired ()
   "Open Dired/Dirvish at the project root at point."
   (interactive)
@@ -836,11 +759,6 @@ With prefix arg NEW, always spawn a new Ghostel terminal."
         (switch-to-buffer repl)
       (let ((default-directory root))
         (call-interactively #'cider-jack-in)))))
-
-(defun my-home-project-agent-shell ()
-  "Open `agent-shell' in the project at point."
-  (interactive)
-  (my-home--with-project-at-point (call-interactively #'agent-shell)))
 
 (defun my-home--known-root-matches (root)
   "Return entries from `project-known-project-roots' matching normalized ROOT."
@@ -929,12 +847,10 @@ empty `.project' marker file."
            " | \\[my-home-project-notes]/\\[my-home-project-notes-ripgrep] notes"
            " | \\[my-home-project-notes-heading] headings"
            " | \\[my-home-project-vcs] vcs"
-           " | \\[my-home-project-ghostel]/\\[my-home-project-ghostel-new] ghostel"
            " | \\[my-home-project-dired] dired"
            " | \\[my-home-project-buffer] bufs"
            " | \\[my-home-project-ripgrep] rg"
            " | \\[my-home-project-cider] cider"
-           " | \\[my-home-project-agent-shell] agent"
            " | \\[my-home-add-project] add"
            " | \\[my-home-delete-at-point] forget"
            " | \\[my-home-kill-at-point] kill"
@@ -945,8 +861,7 @@ empty `.project' marker file."
    t))
 
 (defconst my-home--header-line-templates
-  '("\\[my-home-open-at-point] open · \\[my-home-jump] jump · \\[my-home-project-overview] overview · \\[my-home-project-find-file] file · \\[my-home-project-notes]/\\[my-home-project-notes-ripgrep] notes · \\[my-home-project-notes-heading] headings · \\[my-home-project-vcs] vcs · \\[my-home-project-ghostel] ghostel · \\[my-home-project-dired] dired · \\[my-home-project-ripgrep] rg · \\[magit-section-toggle] fold · \\[my-home-refresh] refresh · \\[my-home-help] help"
-    "\\[my-home-open-at-point] open · \\[my-home-jump] jump · \\[my-home-project-overview] overview · \\[my-home-project-find-file] file · \\[my-home-project-notes]/\\[my-home-project-notes-ripgrep] notes · \\[my-home-project-notes-heading] headings · \\[my-home-project-vcs] vcs · \\[my-home-project-dired] dired · \\[my-home-project-ripgrep] rg · \\[magit-section-toggle] fold · \\[my-home-refresh] refresh · \\[my-home-help] help"
+  '("\\[my-home-open-at-point] open · \\[my-home-jump] jump · \\[my-home-project-overview] overview · \\[my-home-project-find-file] file · \\[my-home-project-notes]/\\[my-home-project-notes-ripgrep] notes · \\[my-home-project-notes-heading] headings · \\[my-home-project-vcs] vcs · \\[my-home-project-dired] dired · \\[my-home-project-ripgrep] rg · \\[magit-section-toggle] fold · \\[my-home-refresh] refresh · \\[my-home-help] help"
     "\\[my-home-open-at-point] open · \\[my-home-jump] jump · \\[my-home-project-overview] overview · \\[my-home-project-find-file] file · \\[my-home-project-notes]/\\[my-home-project-notes-ripgrep] notes · \\[my-home-project-vcs] vcs · \\[my-home-project-dired] dired · \\[my-home-project-ripgrep] rg · \\[magit-section-toggle] fold · \\[my-home-refresh] refresh · \\[my-home-help] help"
     "\\[my-home-open-at-point] open · \\[my-home-jump] jump · \\[my-home-project-overview] overview · \\[my-home-project-find-file] file · \\[my-home-project-notes]/\\[my-home-project-notes-ripgrep] notes · \\[my-home-project-vcs] vcs · \\[magit-section-toggle] fold · \\[my-home-help] help"
     "\\[my-home-open-at-point] open · \\[my-home-jump] jump · \\[my-home-project-find-file] file · \\[my-home-project-notes]/\\[my-home-project-notes-ripgrep] notes · \\[my-home-help] help"
@@ -987,13 +902,10 @@ otherwise use `(window-width)'."
   "h"         #'my-home-project-notes-heading
   "H"         #'describe-mode
   "v"         #'my-home-project-vcs
-  "t"         #'my-home-project-ghostel
-  "T"         #'my-home-project-ghostel-new
   "d"         #'my-home-project-dired
   "b"         #'my-home-project-buffer
   "s"         #'my-home-project-ripgrep
   "c"         #'my-home-project-cider
-  "a"         #'my-home-project-agent-shell
   "+"         #'my-home-add-project
   "D"         #'my-home-delete-at-point
   "X"         #'my-home-kill-at-point

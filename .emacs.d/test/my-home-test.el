@@ -202,28 +202,26 @@
         (should-not (process-live-p first-proc))
         (should (= (hash-table-count my-home--vcs-processes) 0))))))
 
-(ert-deftest my-home-ghostel-badge-urgency-priority ()
-  "Higher-priority Ghostel urgency states win regardless of buffer order."
+(ert-deftest my-home-project-badges-buffers-and-cider ()
+  "Project badges display open buffer counts and active CIDER REPL indicators."
   (let* ((root "/tmp/proj/")
-         (make-live (lambda (entries)
-                      (let ((ht (make-hash-table :test #'equal)))
-                        (puthash root entries ht)
-                        (list :proj-bufs (make-hash-table :test #'equal)
-                              :proj-ghostel ht
-                              :proj-cider (make-hash-table :test #'equal)
-                              :proj-agent (make-hash-table :test #'equal))))))
+         (proj-bufs (make-hash-table :test #'equal))
+         (proj-cider (make-hash-table :test #'equal))
+         (live (list :proj-bufs proj-bufs :proj-cider proj-cider)))
+    (should (equal (my-home--format-project-badges root live) ""))
+    (puthash root '(b1 b2) proj-bufs)
     (should (equal (substring-no-properties
-                    (my-home--format-project-badges
-                     root (funcall make-live '((b1 . working) (b2 . blocked)))))
-                   "[G:blocked]"))
+                    (my-home--format-project-badges root live))
+                   "[2 buf]"))
+    (puthash root '(repl1) proj-cider)
     (should (equal (substring-no-properties
-                    (my-home--format-project-badges
-                     root (funcall make-live '((b1 . done) (b2 . error)))))
-                   "[G:error]"))
-    (should (equal (substring-no-properties
-                    (my-home--format-project-badges
-                     root (funcall make-live '((b1 . idle) (b2 . working)))))
-                   "[G2]"))))
+                    (my-home--format-project-badges root live))
+                   "[2 buf] [REPL]"))
+    (should-not (keymap-lookup my-home-mode-map "t"))
+    (should-not (keymap-lookup my-home-mode-map "T"))
+    (should-not (keymap-lookup my-home-mode-map "a"))
+    (should-not (cl-some (lambda (entry) (memq (nth 2 entry) '(ghostel agent-shell)))
+                         my-home-quick-actions))))
 
 (ert-deftest my-home-nested-buffer-resolves-parent-project-without-stat ()
   "Nested project buffers resolve their parent project section without calling `my-home--known-projects'."

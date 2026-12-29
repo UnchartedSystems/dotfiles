@@ -138,12 +138,11 @@ With prefix argument GLOBAL (`C-u'), include `global-map' as well."
 
 ;;;; Global Bindings
 
-;; Completion, Embark, Docs, Terminal, Avy, Helpful, Symex
+;; Completion, Embark, Docs, Avy, Helpful, Symex
 (keymap-global-set "A-SPC"   'completion-at-point)
 (keymap-global-set "s-;"     'embark-act)
 (keymap-global-set "s-m"     'embark-dwim)
 (keymap-global-set "s-h"     'eldoc-box-help-at-point)
-(keymap-global-set "C-x m"   'consult-ghostel)
 (keymap-global-set "s-a"     'avy-goto-char-timer)
 (keymap-global-set "s-s"     'my/avy-goto-delimiter)
 (keymap-global-set "C-h C-d" 'helpful-at-point)
@@ -178,8 +177,6 @@ With prefix argument GLOBAL (`C-u'), include `global-map' as well."
     ("o" project-overview             "Overview")
     ("O" project-any-command          "Other")
     ("j" majutsu                      "Majutsu")
-    ("m" consult-ghostel-project      "Ghostel")
-    ("M" ghostel-project-list-buffers "Ghostel buffers")
     ("n" my-notes-find                "Notes")
     ("N" my-notes-ripgrep             "Search notes")
     ("h" my-notes-find-heading        "Note headings"))
@@ -339,14 +336,6 @@ Each entry has the form (KEY COMMAND LABEL [:replace OLD-COMMAND]).")
   "w" 'consult-buffer-other-window
   "f" 'consult-buffer-other-frame)
 
-(defvar-keymap my/leader-tools-map
-  :prefix 'my/leader-tools-map
-  "t" 'consult-ghostel
-  "p" 'ghostel-project-new
-  "a" 'consult-ghostel-project
-  "s" 'consult-ghostel-status
-  "n" 'ghostel-status-next)
-
 (defvar-keymap my/leader-project-map
   :prefix 'my/leader-project-map
   "h" 'my-home
@@ -360,7 +349,6 @@ Each entry has the form (KEY COMMAND LABEL [:replace OLD-COMMAND]).")
   "N" 'my-notes-ripgrep
   "d" 'project-dired
   "j" 'majutsu
-  "t" 'ghostel-project-new
   "b" 'consult-project-buffer)
 
 (defvar-keymap my/leader-notes-map
@@ -473,7 +461,6 @@ Match literal characters independently of the major mode's string syntax."
    '("f" . my/leader-files-map)
    '("b" . my/leader-buffers-map)
    '("w" . my/leader-windows-map)
-   '("t" . my/leader-tools-map)
    '("p" . my/leader-project-map)
    '("k" . my/leader-notes-map)
    '("s" . my/leader-search-map)
